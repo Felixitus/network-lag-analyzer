@@ -69,9 +69,23 @@ is on par, the confidence is lowered.
 | TCP retransmissions strongly increased | packet loss (direction is stated) |
 | Several external targets with packet loss at once | WAN/ISP more likely than a single server |
 | Only one external target affected | routing/target server more likely |
-| Router + internet normal, game flow has gaps | game server/routing |
+| Gaming PC loses pings or answers slowly, router normal | connection to the gaming PC (Wi-Fi, mesh, cable) |
+| Router + internet normal, ping to the game server rises | game server/routing |
 | DNS probes fail, ping normal | DNS disruption (Pi-hole or upstream) |
 | All targets gone, router reachable/not reachable | internet outage or LAN connection loss |
+
+**The gaming PC is measured too.** Once a device is marked as gaming PC (Devices page), the Pi
+pings it once a second like the router. Lost or slow answers become the event "Gaming PC
+connection" - but only while a gaming session runs or the PC answered within the last minute, so
+a PC that is switched off or asleep is not a network problem. The way Pi → PC runs through the home
+network only (Wi-Fi, mesh units, cable): if the PC loses pings while the router answers, the cause
+is that way, not the line.
+
+**Game packet gaps are context, not a trigger.** On a real line 44 % of the seconds of play had a
+gap of 250 ms or more in the game's packets, while the ping and loss to the same game server were
+no worse in them. A gap is recorded and shown with an incident, but opens none by itself and does
+not raise the impact. What opens an incident for the game server is its own ping rising during a
+session ("Game server latency").
 
 Confidence: ≥ 80 points **High** ("likely cause"), ≥ 55 **Medium**
 ("possible cause"), otherwise **Low** ("temporally correlated"). A device is only named

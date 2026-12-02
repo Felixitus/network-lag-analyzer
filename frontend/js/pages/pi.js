@@ -57,7 +57,7 @@ function linkCard(d) {
       row('Send errors', lk.tx_errors, 'since boot'));
   } else ul.append(h('li', { class: 'small muted' }, 'Port counters not available on this system.'));
   for (const t of d.link_targets) {
-    ul.append(row(t.kind === 'gateway' ? `Router ${t.address}` : `LAN reference ${t.address}`,
+    ul.append(row(t.kind === 'gateway' ? `Router ${t.address}` : t.kind === 'pc' ? `Gaming PC ${t.address}` : `LAN reference ${t.address}`,
       t.probes ? `${(t.loss_pct ?? 0).toFixed(1)} % loss` : null, t.rtt_avg !== null ? `${t.rtt_avg.toFixed(1)} ms · ${t.window_seconds} s` : null));
   }
   card.append(ul);

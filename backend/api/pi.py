@@ -44,7 +44,7 @@ async def pi_page(request: Request, range: Literal["24h", "7d"] = Query("24h")):
     names = await core.db.read(lambda c: _names(c, start))
     d = pi_health.deltas(rows)
     th = core.hub.target_health()
-    refs = [t for t in th if t["kind"] in ("gateway", "lan")]
+    refs = [t for t in th if t["kind"] in ("gateway", "lan", "pc")]
     return {
         "health": core.pi_health,
         "service": {"version": core.version, "uptime_s": time.time() - core.started_at},

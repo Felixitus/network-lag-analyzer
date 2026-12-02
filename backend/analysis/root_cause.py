@@ -36,6 +36,7 @@ CATEGORY_LABELS = {
     "dns": "DNS disruption",
     "drop_wan": "Internet outage (WAN)",
     "drop_local": "Connection loss in the LAN",
+    "pc_path": "Connection to the gaming PC",
     "unknown": "Unknown",
 }
 CONFIDENCE_LABELS = {"high": "likely cause", "medium": "possible cause",
@@ -136,7 +137,10 @@ def target_impact(w: Window) -> dict[int, dict]:
     """Per internet/game target: baseline, peak, losses, affected yes/no."""
     out: dict[int, dict] = {}
     for tid, info in w.targets.items():
-        if info["kind"] == "gateway":
+        # Only targets out on the internet. The router, a LAN reference and the gaming PC sit in
+        # the home network; counted here, a lossy LAN reference alone read as "a problem at the
+        # target LAN reference or the routing to it".
+        if info["kind"] not in ("internet", "game"):
             continue
         pre = [r["targets"].get(tid, {}).get("rtt") for r in w.pre() if r.get("targets")]
         ins = [r["targets"].get(tid, {}) for r in w.inside() if r.get("targets")]
@@ -151,6 +155,35 @@ def target_impact(w: Window) -> dict[int, dict]:
                     "peak": peak, "lost": lost, "probes": probes, "affected": elevated or lost > 0,
                     "elevated": elevated}
     return out
+
+
+def local_stats(w: Window, kind: str) -> dict | None:
+    """Probes to a target inside the home network (kind "pc" or "lan"): before and during the
+    incident. None when there is no such target or it was not measured."""
+    ids = [tid for tid, i in w.targets.items() if i["kind"] == kind]
+    if not ids:
+        return None
+
+    def per(rows):
+        xs = [(r.get("targets") or {}).get(tid, {}) for r in rows for tid in ids]
+        return xs, sum(x.get("probes") or 0 for x in xs), sum(x.get("lost") or 0 for x in xs)
+    pre, pre_p, pre_l = per(w.pre())
+    ins, probes, lost = per(w.inside())
+    if probes == 0:
+        return None
+    return {"name": w.targets[ids[0]].get("name") or w.targets[ids[0]]["address"],
+            "address": w.targets[ids[0]]["address"], "before": _med([x.get("rtt") for x in pre]),
+            "peak": _max([x.get("max") for x in ins]), "probes": probes, "lost": lost,
+            "pre_probes": pre_p, "pre_answered": pre_p - pre_l}
+
+
+def pc_affected(pc: dict | None) -> bool | None:
+    """Lost pings or clearly slower than before. None when not measured or the PC was not on
+    before the incident (a PC that does not answer at all is off or asleep, not a network problem)."""
+    if pc is None or pc["pre_answered"] == 0:
+        return None
+    slow = pc["peak"] is not None and pc["peak"] >= max(50.0, (pc["before"] or 0) * 5)
+    return pc["lost"] > 0 or slow
 
 
 def utilization(w: Window, direction: str) -> tuple[list[float], float | None]:
@@ -331,8 +364,45 @@ def rule_local_problem(w: Window) -> Finding | None:
             score -= 25
             ev.append(f"Caution: {'upload' if d == 'up' else 'download'} heavily utilized at the same time - "
                       "the router might answer pings slowly only because of the load")
-    ev.append("Note: measured from the Raspberry Pi - its own LAN/Wi-Fi connection may be affected too")
+    pc = local_stats(w, "pc")
+    if pc_affected(pc) is False:
+        ev.append(f"The gaming PC ({pc['name']}) kept answering without loss - the way to it was fine; "
+                  "the problem lies between the Pi and the router")
+    elif pc_affected(pc):
+        ev.append(f"The gaming PC ({pc['name']}) was affected too: {pc['lost']}/{pc['probes']} pings lost")
+    else:
+        ev.append("Note: measured from the Raspberry Pi - its own LAN/Wi-Fi connection may be affected too")
     return Finding("rule_local_problem", "local", score, "LAN/Wi-Fi or router problem", ev)
+
+
+def rule_pc_path(w: Window) -> Finding | None:
+    """The gaming PC loses pings or answers slowly while the router does not → the way to the PC.
+
+    The Pi pings the gaming PC, the router and the internet. Between the Pi and the PC lie only the
+    home network's own devices: Wi-Fi, a mesh unit and its backhaul, a switch, the cable.
+      required (60) PC affected (lost pings or clearly slower), PC answered before the incident
+      +15           router stable at the same time (the router's way is fine, the PC's is not)
+      +10           internet targets normal (nothing out on the line)
+    """
+    pc = local_stats(w, "pc")
+    if not pc_affected(pc):
+        return None
+    score = 60
+    ev = [f"Gaming PC {pc['name']} ({pc['address']}): "
+          + (f"{pc['lost']}/{pc['probes']} pings lost" if pc["lost"] else "")
+          + (", " if pc["lost"] and pc["peak"] is not None else "")
+          + (f"{pc['before'] or 0:.0f} → {pc['peak']:.0f} ms" if pc["peak"] is not None else "")]
+    if gateway_stable(w):
+        score += 15
+        ev.append("Router answered normally at the same time")
+    elif gateway_stable(w) is False:
+        return None          # the router too: rule_local_problem speaks for that
+    inet = [t for t in target_impact(w).values() if t["kind"] == "internet"]
+    if inet and not any(t["affected"] for t in inet):
+        score += 10
+        ev.append("Internet targets normal")
+    ev.append("Measured from the Raspberry Pi: the way Pi → gaming PC runs through your own network only")
+    return Finding("rule_pc_path", "pc_path", score, "Connection to the gaming PC (Wi-Fi, mesh or cable)", ev)
 
 
 def rule_wan_isp(w: Window) -> Finding | None:
@@ -475,11 +545,13 @@ def rule_game_server(w: Window) -> Finding | None:
     inet = [t for t in target_impact(w).values() if t["kind"] == "internet"]
     if any(t["affected"] for t in inet) or gateway_stable(w) is False:
         return None
-    score = 55
+    # Gaps alone are weak: on a real line they came in 44 % of the seconds of play without the
+    # server's ping or loss being worse. Only a rising ping to the server carries the rule.
+    score = 55 if rtt_bad else 40
     ev = ["Reference targets (internet) and router normal"]
     if gap_bad:
         ev.append(f"Game flow: up to {max(gaps):.0f} ms without packets from the server")
-        if max(gaps) >= 500:
+        if rtt_bad and max(gaps) >= 500:
             score += 10
     if rtt_bad:
         ev.append(f"Ping to the game server {game_rtt_pre:.0f} → {game_rtt_peak:.0f} ms")
@@ -542,6 +614,7 @@ RULES: list[Callable[[Window], Finding | None]] = [
     rule_upload_saturation,
     rule_download_saturation,
     rule_local_problem,
+    rule_pc_path,
     rule_wan_isp,
     rule_multi_target_loss,
     rule_single_target,
@@ -581,6 +654,18 @@ RECOMMENDATIONS: dict[str, dict] = {
             "Prioritization in the FRITZ!Box cannot overtake packets that are already waiting at the provider.",
             "A permanent solution would be a router with SQM/CAKE that limits the download to just below the "
             "line limit - the FRITZ!Box cannot do that.",
+        ],
+    },
+    "pc_path": {
+        "scope": "self",
+        "headline": "Check the way to the gaming PC",
+        "steps": [
+            "Connect the gaming PC with a cable to the router or the main mesh unit - the most reliable fix.",
+            "On Wi-Fi or a mesh: the link between the mesh units (backhaul) is the usual weak spot. "
+            "A cable between the units, or moving the satellite closer, helps most.",
+            "Large downloads on the PC itself (game updates) can fill a wireless backhaul - limit them "
+            "while playing.",
+            "Restart the mesh unit the PC is connected to; check its firmware.",
         ],
     },
     "local": {

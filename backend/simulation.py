@@ -14,7 +14,7 @@ import random
 import time
 from dataclasses import dataclass
 
-GW_TID, T1, T2, T3 = 1, 2, 3, 4          # target IDs in the test setup
+GW_TID, T1, T2, T3, GAME_TID = 1, 2, 3, 4, 5      # target IDs in the test setup
 MAC_PC = "02:00:00:00:00:20"
 MAC_IPHONE = "02:00:00:00:00:42"
 MAC_TV = "02:00:00:00:00:51"
@@ -116,9 +116,12 @@ def make_second(scenario: str, k: int, rng: random.Random, probes_per_target: in
             "pkts": 2000, "tcp_analysis": True}
     if gaming:
         gap = 30.0 + abs(rng.gauss(0, 5))
+        game_extra = 0.0
         if scenario == "game_server" and active:
             gap = rng.uniform(300, 700)
+            game_extra = rng.uniform(60, 120)        # the server's own ping rises: what makes it a server problem
         glob.update(game_pps=128, game_gap_ms=round(gap, 1))
+        probes[GAME_TID] = [round(27.0 + game_extra + abs(rng.gauss(0, 1.5)), 2) for _ in range(probes_per_target)]
     return Second(probes, devices, glob, dns)
 
 

@@ -14,7 +14,7 @@ def test_retransmissions_at_a_normal_ping_are_minor():
 def test_lost_packets_or_a_risen_ping_are_noticeable():
     assert rate("auto", m(loss_pct=1.0)) == "noticeable"
     assert rate("auto", m(ping_peak=70.0)) == "noticeable"
-    assert rate("auto", m(game_gap_peak=800.0)) == "noticeable"
+    assert rate("auto", m(game_gap_peak=800.0)) == "minor"     # a gap alone is not felt (events.py)
 
 
 def test_heavy_loss_or_a_ping_far_above_normal_is_severe():

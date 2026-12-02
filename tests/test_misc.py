@@ -299,7 +299,7 @@ def test_broken_upstream_is_detected_even_when_cache_answers():
     h.finalize_due(now=t + 20)
     fails = [e for e in events if e.type == DNS_FAILURE]
     assert fails, "outage only on the uncached path was not detected"
-    assert "ungecacht" in fails[0].target
+    assert "uncached" in fails[0].target
 
 
 def test_demo_data_uses_documentation_addresses():
