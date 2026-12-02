@@ -36,7 +36,7 @@ export function segmented(options, value, onChange) {
 }
 
 const LAG_TYPES = new Set(['PING_SPIKE', 'PACKET_LOSS', 'HIGH_JITTER', 'CONNECTION_DROP', 'GATEWAY_LATENCY',
-  'INTERNET_LATENCY', 'TCP_RETRANSMISSION_SPIKE', 'GAME_FLOW_GAP', 'DNS_FAILURE']);
+  'INTERNET_LATENCY', 'TCP_RETRANSMISSION_SPIKE', 'GAME_FLOW_GAP', 'DNS_FAILURE', 'PC_LINK', 'GAME_LATENCY']);
 
 /** Incidents as bands, events as ticks (critical/warning/context). */
 export function buildMarkers(events = [], incidents = [], now = Date.now() / 1000) {

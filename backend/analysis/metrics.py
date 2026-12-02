@@ -216,6 +216,8 @@ class MetricsHub:
         gw_vals: list[float] = []
         gw_probes = gw_lost = 0
         game_vals: list[float] = []
+        pc_vals: list[float] = []
+        pc_probes = pc_lost = 0
 
         for tid, samples in acc.samples.items():
             t = self.targets.get(tid)
@@ -249,6 +251,10 @@ class MetricsHub:
                 gw_vals.extend(ok)
             elif t.kind == "game":
                 game_vals.extend(ok)
+            elif t.kind == "pc":
+                pc_probes += len(samples)
+                pc_lost += n_lost
+                pc_vals.extend(ok)
 
         # Jitter: per internet target over JITTER_WINDOW, median across targets
         jit_vals = []
@@ -276,6 +282,9 @@ class MetricsHub:
             "probes": probes,
             "lost": lost,
             "game_rtt": _r(sum(game_vals) / len(game_vals)) if game_vals else None,
+            "pc_rtt": _r(sum(pc_vals) / len(pc_vals)) if pc_vals else None,
+            "pc_probes": pc_probes,
+            "pc_lost": pc_lost,
             "targets": per_target,
             "down_bps": None, "up_bps": None, "traffic_src": None,
             "retrans": None, "tcp_segs": None, "retrans_down": None, "retrans_up": None,

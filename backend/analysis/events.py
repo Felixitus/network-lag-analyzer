@@ -30,18 +30,29 @@ DNS_FAILURE = "DNS_FAILURE"
 GATEWAY_LATENCY = "GATEWAY_LATENCY"
 INTERNET_LATENCY = "INTERNET_LATENCY"
 GAME_FLOW_GAP = "GAME_FLOW_GAP"
+PC_LINK = "PC_LINK"
+GAME_LATENCY = "GAME_LATENCY"
 
 # Events that trigger an incident ("lag"). HIGH_UPLOAD/HIGH_DOWNLOAD are context only.
+# GAME_FLOW_GAP is context too: on a real line (2026-12, one day, 8,400 s of play) 44 % of the
+# seconds had a gap of 250 ms or more, and the ping and loss to the very same game server were no
+# worse in them than without. A gap alone does not say the game lagged; it is shown with the
+# incident another event opened.
 INCIDENT_TYPES = {PING_SPIKE, PACKET_LOSS, HIGH_JITTER, CONNECTION_DROP, GATEWAY_LATENCY,
-                  INTERNET_LATENCY, TCP_RETRANSMISSION_SPIKE, GAME_FLOW_GAP, DNS_FAILURE}
+                  INTERNET_LATENCY, TCP_RETRANSMISSION_SPIKE, DNS_FAILURE, PC_LINK, GAME_LATENCY}
 
 EVENT_LABELS = {
     PING_SPIKE: "Ping spike", PACKET_LOSS: "Packet loss", HIGH_JITTER: "High jitter",
     HIGH_UPLOAD: "High upload", HIGH_DOWNLOAD: "High download",
     TCP_RETRANSMISSION_SPIKE: "TCP retransmissions", CONNECTION_DROP: "Connection drop",
     DNS_FAILURE: "DNS failure", GATEWAY_LATENCY: "Router latency", INTERNET_LATENCY: "Internet latency",
-    GAME_FLOW_GAP: "Game packet gap",
+    GAME_FLOW_GAP: "Game packet gap", PC_LINK: "Gaming PC connection",
+    GAME_LATENCY: "Game server latency",
 }
+
+
+PC_ONLINE_S = 60      # s; a PC that answered within this long is on, a longer silence means off or asleep
+PC_SLOW_MS = 50.0     # ms; one or two hops inside the home network, normally a few ms
 
 
 @dataclass
@@ -111,6 +122,9 @@ class EventEngine:
         self._dns_fail: dict[tuple[str, str], int] = {}
         self._drop_run = 0
         self.last_ts = 0
+        self.pc_base = RollingMedian(300)
+        self.game_base = RollingMedian(300)
+        self._pc_last_ok: float | None = None
 
     # ------------------------------------------------------------------ public
     def open_events(self) -> list[Event]:
@@ -203,6 +217,30 @@ class EventEngine:
         self._step(GAME_FLOW_GAP, game_flow and gap is not None and gap >= t.game_gap_ms,
                    ts, value=gap, start_n=1, end_n=2, details={"game_pps": row.get("game_pps")})
 
+        # ---------------- GAME_LATENCY: the ping to the game server rises during a session
+        # What a game server problem looks like when the line and the router are fine. It replaces
+        # the game packet gap as the trigger: the gaps came without the server's ping being worse.
+        game_rtt = row.get("game_rtt")
+        gb = self.game_base.value()
+        game_bad = (self.gaming_active_fn() and game_rtt is not None and gb is not None
+                    and game_rtt - gb >= t.spike_min_delta)
+        self._step(GAME_LATENCY, game_bad, ts, value=game_rtt, baseline=gb, start_n=2, end_n=3)
+
+        # ---------------- PC_LINK: the way from the Pi to the gaming PC (Wi-Fi, mesh, cable)
+        # The Pi pings the gaming PC like the router. A PC that is switched off or asleep does
+        # not answer either - that is no problem of the network. So it only counts while a
+        # gaming session runs, or while the PC answered within the last minute.
+        pc_probes, pc_lost, pc_rtt = row.get("pc_probes") or 0, row.get("pc_lost") or 0, row.get("pc_rtt")
+        pcb = self.pc_base.value()
+        if pc_rtt is not None:
+            self._pc_last_ok = ts
+        pc_on = self.gaming_active_fn() or (self._pc_last_ok is not None and ts - self._pc_last_ok <= PC_ONLINE_S)
+        pc_slow = pc_rtt is not None and pc_rtt >= max(PC_SLOW_MS, (pcb or 0) * 5)
+        pc_bad = pc_on and pc_probes > 0 and (pc_lost > 0 or pc_slow)
+        self._step(PC_LINK, pc_bad, ts, value=pc_rtt, baseline=pcb, start_n=2, end_n=3,
+                   severity="critical" if pc_probes and pc_lost == pc_probes else "warning",
+                   details={"lost": pc_lost, "probes": pc_probes})
+
         # ---------------- DNS_FAILURE: 2 consecutive failures per server AND kind
         # Cached and uncached are counted separately. Otherwise a broken upstream
         # would be masked: the cached probe keeps answering from the cache and
@@ -214,7 +252,7 @@ class EventEngine:
                 self._dns_fail[fail_key] = self._dns_fail.get(fail_key, 0) + 1
             else:
                 self._dns_fail[fail_key] = 0
-            label = server if kind == "cached" else f"{server} (ungecacht)"
+            label = server if kind == "cached" else f"{server} (uncached)"
             self._step(key, self._dns_fail[fail_key] >= 2, ts, value=None, start_n=1, end_n=1,
                        target=label, event_type=DNS_FAILURE, details={"status": status, "kind": kind})
 
@@ -223,6 +261,10 @@ class EventEngine:
             self.rtt_base.add(rtt)
         if not gw_bad:
             self.gw_base.add(gw)
+        if not pc_bad:
+            self.pc_base.add(pc_rtt)
+        if not game_bad:
+            self.game_base.add(game_rtt)
 
     def close_all(self, ts: float) -> None:
         for key, st in self.state.items():

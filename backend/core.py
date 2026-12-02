@@ -275,6 +275,11 @@ class Core:
         ref = self.cfg.lan_reference
         if ref and ref != self.gateway:
             wanted.append((ref, "LAN reference", "lan"))
+        # The gaming PC itself: whether the way to it through Wi-Fi or a mesh holds is the question
+        # the Pi could not answer when only the router and the internet were measured.
+        pc = self.cfg.gaming_pc
+        if pc.ip and pc.ip not in (self.gateway, ref, self.pi_ip):
+            wanted.append((pc.ip, pc.name or "Gaming PC", "pc"))
 
         def _ensure(c):
             return [(repo.ensure_target(c, a, n, k), a, n, k) for a, n, k in wanted]
@@ -1863,7 +1868,7 @@ class Core:
         if self.scheduler:
             self.scheduler.interval = new_cfg.probe.interval
             self.scheduler.fast_interval = new_cfg.probe.gaming_interval
-        if "targets" in patch or "gateway" in patch or "lan_reference" in patch:
+        if "targets" in patch or "gateway" in patch or "lan_reference" in patch or "gaming_pc" in patch:
             self._init_network()
             await self._setup_targets()
         if new_cfg.deep_capture.enabled != old.deep_capture.enabled:

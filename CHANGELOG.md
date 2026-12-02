@@ -5,6 +5,23 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **The gaming PC is measured.** The Pi pings the device marked as gaming PC once a second. Lost or
+  slow answers are a new event, "Gaming PC connection", and the cause "Connection to the gaming PC
+  (Wi-Fi, mesh or cable)" when the router answers normally at the same time. A PC that is switched
+  off or asleep does not count. A router problem now says whether the PC was affected too.
+- **Game server latency** as an event: the ping to the game server rising during a session.
+
+### Changed
+- **Game packet gaps no longer open an incident** and no longer raise its impact; they are kept
+  and shown as context. Measured on a real line over a day: gaps of 250 ms or more in 44 % of the
+  seconds of play, with the ping and loss to the same game server no worse in them.
+
+### Fixed
+- A LAN reference losing packets on its own was rated as "a problem at the target LAN reference or
+  the routing to it"; targets inside the home network no longer count as internet targets.
+- The DNS failure event for the uncached probe was labelled in German ("ungecacht").
+
 ### Fixed
 - Links, link buttons and filled buttons reach a contrast of at least 4.5:1 in light and dark
   mode (WCAG AA); the blue was just under it, the filled button in dark mode at 3.6:1. Charts

@@ -82,7 +82,8 @@ def test_game_server_problem_during_gaming(pipeline):
     p = pipeline(gaming={"server_ip": "203.0.113.77"}).run("game_server", gaming=True, ppt=4)
     inc = main_incident(p)
     assert inc.category == "game_server"
-    assert "GAME_FLOW_GAP" in {e.type for e in p.events}
+    assert "GAME_LATENCY" in {e.type for e in p.events}
+    assert "GAME_FLOW_GAP" in {e.type for e in p.events}     # still recorded, as context
 
 
 def test_game_gap_without_session_is_not_an_event(pipeline):

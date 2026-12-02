@@ -136,6 +136,7 @@ export const EVENT_LABEL = {
   PING_SPIKE: 'Ping spike', PACKET_LOSS: 'Packet loss', HIGH_JITTER: 'High jitter', HIGH_UPLOAD: 'High upload',
   HIGH_DOWNLOAD: 'High download', TCP_RETRANSMISSION_SPIKE: 'TCP retransmissions', CONNECTION_DROP: 'Connection drop',
   DNS_FAILURE: 'DNS failure', GATEWAY_LATENCY: 'Router latency', INTERNET_LATENCY: 'Internet latency', GAME_FLOW_GAP: 'Game packet gap',
+  PC_LINK: 'Gaming PC connection', GAME_LATENCY: 'Game server latency',
 };
 export const CONF_LABEL = { high: 'likely cause', medium: 'possible cause', low: 'temporally correlated' };
 export const CONF_SHORT = { high: 'High', medium: 'Medium', low: 'Low' };
