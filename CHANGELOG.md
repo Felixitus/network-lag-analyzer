@@ -5,6 +5,8 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-03
+
 ### Added
 - **The gaming PC is measured.** The Pi pings the device marked as gaming PC once a second. Lost or
   slow answers are a new event, "Gaming PC connection", and the cause "Connection to the gaming PC
@@ -21,8 +23,6 @@ versions follow [SemVer](https://semver.org/).
 - A LAN reference losing packets on its own was rated as "a problem at the target LAN reference or
   the routing to it"; targets inside the home network no longer count as internet targets.
 - The DNS failure event for the uncached probe was labelled in German ("ungecacht").
-
-### Fixed
 - Links, link buttons and filled buttons reach a contrast of at least 4.5:1 in light and dark
   mode (WCAG AA); the blue was just under it, the filled button in dark mode at 3.6:1. Charts
   keep their colors.
