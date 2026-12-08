@@ -5,6 +5,18 @@ versions follow [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Interactive charts.** Drag across a chart to zoom in, and the other charts of the page follow;
+  double-click or "Reset zoom" goes back, and live updates no longer throw a zoomed view out.
+  Clicking an entry in the legend hides that line and rescales the chart. The tooltip, and the bar
+  on the timeline, name the incident and the events under the cursor.
+
+### Changed
+- A calmer, more modern look: softer corners, a light shadow under cards, a translucent top bar,
+  the current page highlighted in the navigation, segmented range pickers with a raised selection,
+  and areas under lines that fade towards the axis. On a phone the range pickers scroll sideways
+  instead of breaking their labels.
+
 ## [1.9.0] - 2026-12-03
 
 ### Added

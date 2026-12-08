@@ -1,4 +1,5 @@
-// uPlot helpers: time series charts with a shared cursor, tooltip and event markers.
+// uPlot helpers: time series charts with a shared cursor, tooltip, event markers, zoom and
+// series that can be switched off in the legend.
 /* global uPlot */
 import { cssVar, fmtTime, h } from './lib.js';
 
@@ -32,8 +33,26 @@ function xValues(u, splits, axisIdx, space, incr) {
   });
 }
 
-/** Tooltip: time + value of every series at the cursor position. */
-function tooltipPlugin(specs) {
+/**
+ * Incidents and events at time t, for the tooltip. tol is in seconds (a few pixels at the current
+ * zoom): an event tick is 1 px wide and the cursor would otherwise never land on it exactly.
+ * Bands first, then ticks; the same label is named once.
+ */
+export function marksAt(m, t, tol = 0) {
+  if (!m || t === null || t === undefined) return [];
+  const out = [], seen = new Set();
+  const add = (label, color) => { if (label && !seen.has(label)) { seen.add(label); out.push({ label, color }); } };
+  for (const b of m.bands || []) if (t >= b.t0 - tol && t <= Math.max(b.t1, b.t0) + tol) add(b.label, b.color);
+  for (const k of m.ticks || []) if (Math.abs(k.t - t) <= tol) add(k.label, k.color);
+  return out.slice(0, 4);
+}
+
+function swatch(s) {
+  return h('span', { class: `swatch${s.dash ? ' dash' : ''}`, style: s.dash ? { borderColor: s.color } : { background: s.color } });
+}
+
+/** Tooltip: time, every visible series at the cursor and the incidents and events there. */
+function tooltipPlugin(specs, getMarkers) {
   let tt;
   return {
     hooks: {
@@ -44,13 +63,15 @@ function tooltipPlugin(specs) {
         const ts = u.data[0][i];
         const rows = [];
         specs.forEach((s, k) => {
-          if (s.hideInTooltip) return;
+          if (s.hideInTooltip || !u.series[k + 1].show) return;
           const v = u.data[k + 1][i];
-          rows.push(h('div', { class: 'r' },
-            h('span', { class: `swatch${s.dash ? ' dash' : ''}`, style: s.dash ? { borderColor: s.color } : { background: s.color } }),
-            s.label, h('b', null, v === null || v === undefined ? 'n/a' : s.fmt(v))));
+          rows.push(h('div', { class: 'r' }, swatch(s), s.label,
+            h('b', null, v === null || v === undefined ? 'n/a' : s.fmt(v))));
         });
-        tt.replaceChildren(h('div', { class: 't' }, fmtTime(ts)), ...rows);
+        const marks = cursorMarks(u, getMarkers());
+        tt.replaceChildren(h('div', { class: 't' }, fmtTime(ts)), ...rows,
+          marks.length ? h('div', { class: 'tt-marks' }, marks.map(m => h('div', { class: 'r' },
+            h('span', { class: 'tt-mark', style: { background: m.color } }), m.label))) : '');
         tt.style.display = 'block';
         const left = u.cursor.left, w = tt.offsetWidth, W = u.over.clientWidth;
         tt.style.left = `${left + 14 + w > W ? left - w - 14 : left + 14}px`;
@@ -58,6 +79,14 @@ function tooltipPlugin(specs) {
       },
     },
   };
+}
+
+/** The marks within 6 px of the cursor - the width the ticks are drawn merged at. */
+function cursorMarks(u, m) {
+  if (!m || u.cursor.left === null || u.cursor.left < 0) return [];
+  const t = u.posToVal(u.cursor.left, 'x');
+  const tol = Math.abs(u.posToVal(u.cursor.left + 6, 'x') - t);
+  return marksAt(m, t, tol);
 }
 
 function nullPlugin() { return { hooks: {} }; }
@@ -154,6 +183,30 @@ function markerPlugin(getMarkers) {
   };
 }
 
+/** Area under a line: strong at the line, fading towards the axis - a flat wash hid the grid. */
+function areaFill(color, alpha) {
+  return u => {
+    const g = u.ctx.createLinearGradient(0, u.bbox.top, 0, u.bbox.top + u.bbox.height);
+    g.addColorStop(0, withAlpha(color, Math.min(0.6, alpha * 2.4)));
+    g.addColorStop(1, withAlpha(color, 0));
+    return g;
+  };
+}
+
+// ---------------------------------------------------------------- zoom
+// Drag across a chart to zoom in; every chart with the same sync key follows, so the panels
+// of a page keep showing the same moment. Double-click or "Reset zoom" goes back. Charts that
+// handle a selection themselves (opts.onSelect: the timeline loads finer data) do not take part.
+function zoomPeers(api) {
+  return api.syncKey ? [...charts].filter(c => c.syncKey === api.syncKey && c.zoomable) : [api];
+}
+function zoomTo(api, min, max) {
+  for (const c of zoomPeers(api)) c.applyZoom([min, max]);
+}
+function resetZoom(api) {
+  for (const c of zoomPeers(api)) c.applyZoom(null);
+}
+
 /**
  * Time series chart.
  * specs: [{label, color, width, dash, fill, fmt, bars}]
@@ -164,9 +217,10 @@ export function timeChart(container, specs, opts = {}) {
   const el = h('div', { class: 'chart' });
   container.appendChild(el);
   let markers = opts.markers || (() => null);
+  const zoomable = !opts.onSelect && opts.zoom !== false;
   const series = [{}].concat(specs.map(s => ({
     label: s.label, stroke: s.color, width: s.width || 2, dash: s.dash, spanGaps: false,
-    fill: s.fill ? withAlpha(s.color, s.fill) : undefined,
+    fill: s.fill ? (s.bars ? withAlpha(s.color, s.fill) : areaFill(s.color, s.fill)) : undefined,
     paths: s.bars ? uPlot.paths.bars({ size: [0.9, 6], align: 0 }) : undefined,
     points: { show: false },
   })));
@@ -175,8 +229,15 @@ export function timeChart(container, specs, opts = {}) {
     width: Math.max(200, container.clientWidth || 600), height,
     series,
     padding: [10, 24, 0, 0],   // fixed geometry → all charts on a page line up exactly
-    cursor: { sync: opts.sync ? { key: opts.sync } : undefined, drag: { x: !!opts.onSelect, y: false },
-      points: { size: 8, width: 2 } },
+    cursor: {
+      // setSeries: false - the charts of a page have different series; switching one off in
+      // the legend must not switch off "series 2" in all the others.
+      sync: opts.sync ? { key: opts.sync, setSeries: false } : undefined,
+      // The zoom is applied by hand (setSelect below) so that the peers follow.
+      drag: { x: !!opts.onSelect || zoomable, y: false, setScale: false },
+      bind: { dblclick: () => null },
+      points: { size: 8, width: 2 },
+    },
     legend: { show: false },
     scales: { x: { time: true }, y: { range: opts.yRange || ((u, min, max) => [0, Math.max((max || 0) * 1.12, opts.yMinMax || 1)]) } },
     axes: [
@@ -185,20 +246,23 @@ export function timeChart(container, specs, opts = {}) {
       { stroke: t.text, grid: { stroke: t.grid, width: 1 }, ticks: { show: false }, font: '11px system-ui', size: 52, space: height < 130 ? 18 : 28,
         values: (u, vals) => vals.map(yFmt), label: opts.yLabel, labelSize: opts.yLabel ? 16 : 0, labelFont: '11px system-ui' },
     ],
-    plugins: [opts.tooltip === false ? nullPlugin() : tooltipPlugin(specs), markerPlugin(() => markers())],
+    plugins: [opts.tooltip === false ? nullPlugin() : tooltipPlugin(specs, () => markers()), markerPlugin(() => markers())],
     hooks: {
-      setSelect: opts.onSelect ? [u => {
+      setSelect: [u => {
         if (u.select.width > 5) {
-          opts.onSelect(u.posToVal(u.select.left, 'x'), u.posToVal(u.select.left + u.select.width, 'x'));
-          u.setSelect({ width: 0, height: 0 }, false);
+          const a = u.posToVal(u.select.left, 'x'), b = u.posToVal(u.select.left + u.select.width, 'x');
+          if (opts.onSelect) opts.onSelect(a, b);
+          else if (zoomable) zoomTo(api, a, b);
         }
-      }] : [],
+        u.setSelect({ width: 0, height: 0 }, false);
+      }],
       // report the values at the cursor position to the outside (shared readout bar)
       setCursor: opts.onCursor ? [u => {
         const i = u.cursor.idx;
         opts.onCursor(i === null || i === undefined || u.cursor.left < 0
           ? null
-          : { ts: u.data[0][i], values: specs.map((_s, k) => u.data[k + 1][i]) });
+          : { ts: u.data[0][i], values: specs.map((_s, k) => (u.series[k + 1].show ? u.data[k + 1][i] : null)),
+            marks: cursorMarks(u, markers()) });
       }] : [],
     },
   };
@@ -211,6 +275,13 @@ export function timeChart(container, specs, opts = {}) {
     });
     u.over.style.cursor = 'pointer';
   }
+  const resetBtn = h('button', { class: 'chart-reset', type: 'button', hidden: '' }, 'Reset zoom');
+  resetBtn.addEventListener('click', () => resetZoom(api));
+  if (zoomable) {
+    el.appendChild(resetBtn);
+    u.over.addEventListener('dblclick', () => resetZoom(api));
+    u.over.title = 'Drag to zoom in · double-click to reset';
+  }
   const na = h('div', { class: 'na', style: { display: 'none' } });
   el.appendChild(na);
   const ro = new ResizeObserver(() => {
@@ -218,12 +289,39 @@ export function timeChart(container, specs, opts = {}) {
     if (w > 0 && Math.abs(w - u.width) > 2) u.setSize({ width: w, height });
   });
   ro.observe(container);
+  let zoom = null;
   const api = {
     u,
+    syncKey: opts.sync || null,
+    zoomable,
+    get zoomed() { return zoom !== null; },
     setData(d, resetScales = true) {
-      u.setData(d, resetScales);
+      // Zoomed in, new data (the live page every second) must not throw the view back out
+      if (zoom) { u.setData(d, false); u.setScale('x', { min: zoom[0], max: zoom[1] }); } else u.setData(d, resetScales);
       const hasAny = d.slice(1).some(s => s.some(v => v !== null && v !== undefined));
       if (!hasAny && opts.naText) { na.textContent = opts.naText; na.style.display = 'flex'; } else { na.style.display = 'none'; }
+    },
+    applyZoom(range) {
+      zoom = range;
+      resetBtn.hidden = !range;
+      if (range) u.setScale('x', { min: range[0], max: range[1] });
+      else u.setData(u.data, true);
+    },
+    resetZoom() { resetZoom(api); },
+    /** Legend entries become switches for their series. */
+    bindLegend(legendEl) {
+      if (!legendEl) return;
+      legendEl.querySelectorAll('[data-k]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const k = +btn.dataset.k + 1;
+          const show = !u.series[k].show;
+          // One series always stays: a chart with nothing in it reads as "no data"
+          if (!show && u.series.slice(1).filter(s => s.show).length <= 1) return;
+          u.setSeries(k, { show });
+          btn.classList.toggle('off', !show);
+          btn.setAttribute('aria-pressed', String(show));
+        });
+      });
     },
     setNa(text) { na.textContent = text || ''; na.style.display = text ? 'flex' : 'none'; },
     setMarkers(fn) { markers = fn; u.redraw(false); },
@@ -236,10 +334,18 @@ export function timeChart(container, specs, opts = {}) {
 
 export function destroyAll() { for (const c of [...charts]) c.destroy(); }
 
-export function legend(specs) {
-  return h('div', { class: 'legend' }, specs.filter(s => !s.hideInLegend).map(s => h('span', null,
-    h('span', { class: `swatch${s.dash ? ' dash' : ''}`, style: s.dash ? { borderColor: s.color } : { background: s.color } }),
-    s.label)));
+/**
+ * Legend; with interactive (the default) every entry is a button that switches its series on
+ * and off once the chart is bound to it (bindLegend).
+ */
+export function legend(specs, { interactive = true } = {}) {
+  return h('div', { class: 'legend' }, specs.map((s, k) => {
+    if (s.hideInLegend) return null;
+    return interactive
+      ? h('button', { type: 'button', class: 'lg-item', 'data-k': String(k), 'aria-pressed': 'true',
+        title: 'Show or hide this line' }, swatch(s), s.label)
+      : h('span', null, swatch(s), s.label);
+  }));
 }
 
 /** Card frame with title + legend + chart. */
@@ -247,10 +353,14 @@ export function chartCard(title, specs, opts = {}) {
   const card = h('div', { class: 'card chart-card' });
   const head = h('div', { class: 'chart-title' }, h('h3', null, title), opts.sub ? h('span', { class: 'muted small' }, opts.sub) : null);
   card.append(head);
-  if (specs.length > 1 || opts.forceLegend) card.append(legend(specs));
+  const lg = specs.length > 1 || opts.forceLegend ? legend(specs, { interactive: specs.length > 1 }) : null;
+  if (lg) card.append(lg);
   const body = h('div');
   card.append(body);
-  return { card, body, mount: () => timeChart(body, specs, opts) };
+  return {
+    card, body,
+    mount: () => { const c = timeChart(body, specs, opts); if (lg && specs.length > 1) c.bindLegend(lg); return c; },
+  };
 }
 
 export const fmt = {

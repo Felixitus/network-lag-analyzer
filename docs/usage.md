@@ -44,7 +44,19 @@ All panels share one time axis; only the bottom one carries the times. When hove
 the bar at the top shows **all values at the same point in time** - ping, loss,
 jitter, download, upload and retransmissions at once. This is the view for
 "what was going on at 20:14?". A panel can be expanded with ▸, dragging in a chart
-zooms into the time span (with a matching resolution), "Reset zoom" goes back.
+zooms into the time span (with a matching resolution), "Reset zoom" goes back. The bar also
+names the incident or event under the cursor.
+
+### Working with the charts
+
+The other charts (Live, incident, line, Pi) work the same way everywhere:
+
+- **Drag** across a chart to zoom in; the other charts of the page follow, so they keep showing
+  the same moment. **Double-click** or "Reset zoom" goes back. On the Live page the zoom stays put
+  while new values arrive.
+- **Click an entry in the legend** to hide that line - the scale then fits the remaining ones
+  (handy when one spike flattens everything else). Click again to show it.
+- **Hover** for the values at that second, plus the incident and the events at that point.
 
 Grey hatched areas are periods **without measurements** - for example because the
 service was stopped. They are not drawn as zero, because that would fake a measurement.
