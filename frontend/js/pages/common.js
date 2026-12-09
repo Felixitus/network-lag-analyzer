@@ -1,5 +1,5 @@
 // Shared building blocks of the pages.
-import { api, copyText, cssVar, fmtDateTime, fmtMs, h, toast } from '../lib.js';
+import { api, copyText, cssVar, EVENT_LABEL, fmtDateTime, fmtMs, h, toast } from '../lib.js';
 
 export const BLOAT_RANGES = [['1h', '1 H'], ['24h', '24 H'], ['7d', '7 D'], ['30d', '30 D']];
 
@@ -38,14 +38,16 @@ export function segmented(options, value, onChange) {
 const LAG_TYPES = new Set(['PING_SPIKE', 'PACKET_LOSS', 'HIGH_JITTER', 'CONNECTION_DROP', 'GATEWAY_LATENCY',
   'INTERNET_LATENCY', 'TCP_RETRANSMISSION_SPIKE', 'GAME_FLOW_GAP', 'DNS_FAILURE', 'PC_LINK', 'GAME_LATENCY']);
 
-/** Incidents as bands, events as ticks (critical/warning/context). */
+/** Incidents as bands, events as ticks (critical/warning/context), each with a label for the tooltip. */
 export function buildMarkers(events = [], incidents = [], now = Date.now() / 1000) {
   const crit = cssVar('--critical'), warn = cssVar('--warning'), ctx = cssVar('--text-muted');   // grey: context is not a lag
   return {
     // An open incident reaches "now" only while it can really still be running.
     bands: incidents.map(i => ({ t0: i.ts_start, t1: i.ts_end || Math.min(now, i.ts_start + 900), color: i.source === 'user' ? warn : crit,
-      alpha: i.source === 'user' ? 0.18 : 0.12 })),
-    ticks: events.map(e => ({ t: e.ts_start, color: LAG_TYPES.has(e.type) ? (e.severity === 'critical' ? crit : warn) : ctx })),
+      alpha: i.source === 'user' ? 0.18 : 0.12,
+      label: `${i.source === 'user' ? 'Lag report' : 'Incident'}${i.cause ? `: ${i.cause}` : i.title ? `: ${i.title}` : ''}` })),
+    ticks: events.map(e => ({ t: e.ts_start, color: LAG_TYPES.has(e.type) ? (e.severity === 'critical' ? crit : warn) : ctx,
+      label: EVENT_LABEL[e.type] || e.type })),
   };
 }
 

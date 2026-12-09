@@ -175,3 +175,24 @@ test('incidents a few minutes apart form one episode, a report of the user stand
   assert.equal(bare.duration, null);
   assert.equal(bare.end, 10);
 });
+
+test('the tooltip names the incident and the events under the cursor', async () => {
+  const { marksAt } = await import('../../frontend/js/charts.js');
+  const m = {
+    bands: [{ t0: 100, t1: 160, label: 'Incident: Line', color: 'red' }],
+    ticks: [{ t: 120, label: 'Ping spike', color: 'red' }, { t: 121, label: 'Ping spike', color: 'red' },
+      { t: 300, label: 'Packet loss', color: 'orange' }],
+  };
+  assert.deepEqual(marksAt(m, 120, 2).map(x => x.label), ['Incident: Line', 'Ping spike']);
+  assert.deepEqual(marksAt(m, 299, 2).map(x => x.label), ['Packet loss']);
+  assert.deepEqual(marksAt(m, 200, 2), []);
+  assert.deepEqual(marksAt(null, 120, 2), []);
+});
+
+test('markers carry readable labels for incidents, lag reports and events', () => {
+  const m = buildMarkers(
+    [{ type: 'PC_LINK', severity: 'warning', ts_start: 10 }, { type: 'SOMETHING_NEW', severity: 'info', ts_start: 20 }],
+    [{ source: 'auto', ts_start: 5, ts_end: 30, cause: 'Wi-Fi to the gaming PC' }, { source: 'user', ts_start: 40, ts_end: 50 }]);
+  assert.deepEqual(m.ticks.map(t => t.label), ['Gaming PC connection', 'SOMETHING_NEW']);
+  assert.deepEqual(m.bands.map(b => b.label), ['Incident: Wi-Fi to the gaming PC', 'Lag report']);
+});

@@ -84,6 +84,7 @@ export async function mount(main, { args }) {
   // ---------------------------------------------------------------- readout bar
   const readTime = h('span', { class: 'read-time' }, '–');
   const readCells = new Map();
+  const readMarks = h('span', { class: 'read-marks' });
   const readout = h('div', { class: 'readout' },
     h('span', { class: 'read-label' }, 'Values at cursor'), readTime);
   for (const p of PANELS) {
@@ -91,6 +92,7 @@ export async function mount(main, { args }) {
     readCells.set(p.key, v);
     readout.append(h('span', { class: 'read-cell' }, h('span', { class: 'k' }, p.title), v));
   }
+  readout.append(readMarks);
 
   const stack = h('div', { class: 'panel-stack' });
   const lanesCard = h('div', { class: 'card chart-card' });
@@ -128,6 +130,7 @@ export async function mount(main, { args }) {
       h('span', { class: 'p-unit' }, p.unit),
       specs.length > 1 ? legend(specs) : null,
       h('span', { class: 'spacer' }), value);
+    const lg = head.querySelector('.legend');
     const body = h('div');
     const el = h('div', { class: 'panel' }, head, body);
     stack.append(el);
@@ -136,6 +139,7 @@ export async function mount(main, { args }) {
       onCursor: info => updateReadout(p.key, specs, info),
       ...p.opts,
     });
+    chart.bindLegend(lg);
     let open = false;
     head.querySelector('.p-toggle').addEventListener('click', () => {
       open = !open;
@@ -149,8 +153,11 @@ export async function mount(main, { args }) {
   // Instead, every panel writes its value into the shared bar.
   function updateReadout(key, specs, info) {
     const cell = readCells.get(key);
-    if (!info) { readTime.textContent = '–'; readCells.forEach(c => { c.textContent = '–'; }); return; }
+    if (!info) { readTime.textContent = '–'; readCells.forEach(c => { c.textContent = '–'; }); readMarks.replaceChildren(); return; }
     readTime.textContent = fmtDateTime(info.ts);
+    // Which incident or event lies under the cursor: the triangles alone did not say
+    readMarks.replaceChildren(...(info.marks || []).map(m => h('span', { class: 'read-mark' },
+      h('span', { class: 'tt-mark', style: { background: m.color } }), m.label)));
     const parts = info.values.map((v, i) => (v === null || v === undefined ? null : specs[i].fmt(v)))
       .filter(Boolean);
     cell.textContent = parts.length ? parts.join(' · ') : 'n/a';
