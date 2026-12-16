@@ -121,6 +121,13 @@ class CapacityCfg(BaseModel):
     up_mbit: float | Literal["auto"] = "auto"
 
 
+class ContractCfg(BaseModel):
+    """The speed paid for, in Mbit/s, as in the contract. Empty = not entered; the statistic of
+    the line page compares the line's rate with it."""
+    down_mbit: float | None = Field(None, gt=0, le=100_000)
+    up_mbit: float | None = Field(None, gt=0, le=100_000)
+
+
 class FritzCfg(BaseModel):
     enabled: bool = False
     host: str = "auto"                 # auto = default gateway
@@ -347,6 +354,7 @@ class Config(BaseModel):
     gaming: GamingCfg = GamingCfg()
     thresholds: Thresholds = Thresholds()
     capacity: CapacityCfg = CapacityCfg()
+    contract: ContractCfg = ContractCfg()
     fritzbox: FritzCfg = FritzCfg()
     capture: CaptureCfg = CaptureCfg()
     pihole: PiholeCfg = PiholeCfg()
@@ -406,7 +414,7 @@ def fritz_target(cfg: Config) -> tuple[str, str | None]:
 EDITABLE_SECTIONS = {
     "gateway", "targets", "probe", "dns_probe", "traceroute", "gaming_pc", "gaming", "thresholds",
     "capacity", "fritzbox", "capture", "pihole", "dns_usage", "retention", "deep_capture",
-    "load_guard", "local_networks", "lan_reference", "notify", "backup", "update_check",
+    "load_guard", "local_networks", "lan_reference", "notify", "backup", "update_check", "contract",
 }
 # Changes to these sections require a restart of the collectors.
 RESTART_SECTIONS = {"fritzbox", "capture", "pihole", "dns_usage", "server"}

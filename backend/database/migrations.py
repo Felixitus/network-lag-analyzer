@@ -197,6 +197,15 @@ def _v13_flow_sni(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE network_flows ADD COLUMN sni TEXT")
 
 
+def _v15_line_l2(conn: sqlite3.Connection) -> None:
+    """Version 15: the net rate on layer 2 beside the sync rate (paid-speed statistic)."""
+    if _table_exists(conn, "line_stats"):
+        have = _columns(conn, "line_stats")
+        for col in ("l2_down_kbit", "l2_up_kbit"):
+            if col not in have:
+                conn.execute(f"ALTER TABLE line_stats ADD COLUMN {col} INTEGER")
+
+
 def _is_real(conn: sqlite3.Connection, table: str, column: str) -> bool:
     for r in conn.execute(f"PRAGMA table_info({table})"):
         if r[1] == column:
@@ -206,7 +215,7 @@ def _is_real(conn: sqlite3.Connection, table: str, column: str) -> bool:
 
 # (version, description, function) - sorted ascending.
 # Versions 4 (DNS usage tables), 5 (activity minutes), 6 (login sessions), 7 (internet line),
-# 8 (Pi health), 9 (presence) and 14 (path measurements) only add new tables, which SCHEMA
+# 8 (Pi health), 9 (presence) and 14 (path measurements) only add new tables (15 adds wan_prio too), which SCHEMA
 # creates after the steps.
 STEPS: list[tuple[int, str, object]] = [
     (3, "More compact storage (INTEGER units, device_id, slim device_traffic)",
@@ -215,6 +224,7 @@ STEPS: list[tuple[int, str, object]] = [
     (11, "Key columns of fritz_events first", _v11_fritz_events_order),
     (12, "Incident analyses compressed, events by reference", _v12_compress_incidents),
     (13, "TLS server name of connections", _v13_flow_sni),
+    (15, "Layer 2 rates of the internet line", _v15_line_l2),
 ]
 
 

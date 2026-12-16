@@ -176,3 +176,36 @@ export function updateCommand(status) {
   btn.addEventListener('click', async () => toast(await copyText(cmd) ? 'Copied' : 'Copying is blocked here - select the command by hand'));
   return h('div', { class: 'cmd' }, h('code', { class: 'mono' }, cmd), btn);
 }
+
+// ---------------------------------------------------------------- upload by priority (FRITZ!Box online monitor)
+export const prioSpecs = () => [
+  { label: 'Upload total', color: cssVar('--text-secondary'), width: 1.5, fmt: v => `${(v / 1e6).toFixed(2)} Mbit/s` },
+  { label: 'Real-time', color: cssVar('--series-3'), fmt: v => `${(v / 1e6).toFixed(2)} Mbit/s`, fill: 0.12 },
+  { label: 'High', color: cssVar('--series-7'), fmt: v => `${(v / 1e6).toFixed(2)} Mbit/s` },
+  { label: 'Default', color: cssVar('--series-1'), fmt: v => `${(v / 1e6).toFixed(2)} Mbit/s`, fill: 0.12 },
+  { label: 'Low (background)', color: cssVar('--series-2'), fmt: v => `${(v / 1e6).toFixed(2)} Mbit/s` },
+];
+
+/** Online monitor rows → chart columns. A pause longer than two steps gets a null, so the chart
+ *  shows a gap instead of a line across time nobody measured; start/end pad the time axis. */
+export function prioColumns(series, step = 5, start = null, end = null) {
+  const keys = ['up_bps', 'rt_bps', 'high_bps', 'def_bps', 'low_bps'];
+  const ts = [], cols = keys.map(() => []);
+  const pushNull = t => { ts.push(t); cols.forEach(c => c.push(null)); };
+  if (start !== null && (!series.ts.length || series.ts[0] - start > 2 * step)) pushNull(start);
+  series.ts.forEach((t, i) => {
+    if (ts.length && t - ts[ts.length - 1] > 2 * step) pushNull(ts[ts.length - 1] + step);
+    ts.push(t);
+    keys.forEach((k, j) => cols[j].push(series[k][i]));
+  });
+  if (end !== null && (!ts.length || end - ts[ts.length - 1] > 2 * step)) pushNull(end);
+  return [ts, ...cols];
+}
+
+/** Share of each class in the upload of a time span, as a sentence. */
+export function prioShares(totals) {
+  const names = [['rt_bps', 'real-time'], ['high_bps', 'high'], ['def_bps', 'default'], ['low_bps', 'low']];
+  const sum = names.reduce((a, [k]) => a + (totals[k] || 0), 0);
+  if (!sum) return null;
+  return names.filter(([k]) => totals[k]).map(([k, n]) => `${n} ${Math.round(100 * totals[k] / sum)} %`).join(' · ');
+}

@@ -1,7 +1,7 @@
 // Incident list and detail view.
 import { api, clear, copyText, NA, toast, CONF_LABEL, confBadge, deviceColor, EVENT_LABEL, fmtBytes, fmtDate, fmtDateTime, fmtDay, fmtDuration, fmtMbit, fmtMs, fmtRate, fmtTime, h, SERIES, ago } from '../lib.js';
 import { chartCard, fmt, timeChart } from '../charts.js';
-import { buildMarkers, latencyUnderLoad, moreSection, pathView, segmented, upstreamTable } from './common.js';
+import { buildMarkers, latencyUnderLoad, moreSection, pathView, prioColumns, prioShares, prioSpecs, segmented, upstreamTable } from './common.js';
 
 export async function mount(main, ctx) {
   if (ctx.route === 'incident' || ctx.args[0]) return detail(main, parseInt(ctx.args[0] || ctx.args[1], 10));
@@ -279,6 +279,15 @@ async function detail(main, id) {
       x2.setData([dev.ts, ...dev.devices.map(x => x.up)]);
       x3.setData([dev.ts, ...dev.devices.map(x => x.down)]);
     } else { x2.setData([s.ts, s.up_bps]); x3.setData([s.ts, s.down_bps]); }
+    // What the FRITZ!Box itself saw: was the upload in its real-time class or in the background?
+    const pr = await api(`api/line/priority?start=${hist.start}&end=${hist.end}`).catch(() => null);
+    if (pr && pr.series.ts.length) {
+      const sh = prioShares(pr.totals);
+      const c4 = chartCard('Upload by priority at the FRITZ!Box', prioSpecs(),
+        { sync: 'inc', height: 140, yFmt: fmt.mbitAxis, yLabel: 'Mbit/s', markers: mk, sub: sh ? `in this window: ${sh}` : '' });
+      chartWrap.append(c4.card);
+      c4.mount().setData(prioColumns(pr.series, pr.step, hist.start, hist.end));
+    }
   } catch (e) { chartWrap.append(h('div', { class: 'card muted' }, `History not available: ${e.message}`)); }
 
   // ---------------------------------------------------------------- findings timeline (lag report)
