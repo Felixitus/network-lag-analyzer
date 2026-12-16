@@ -561,6 +561,12 @@ details.more[open] > summary { margin-bottom: 16px; }
 .field[hidden], .form-heading[hidden] { display: none; }
 .form-heading { grid-column: 1 / -1; margin: 8px 0 -4px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
 
+/* Paid speed: the share of time at the contracted rate */
+.contract-big { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.contract-big.good { color: var(--good-ink); }
+.contract-big.warning { color: var(--warning-ink); }
+.contract-big.critical { color: var(--critical-ink); }
+
 /* Label and value pairs, close together */
 /* dl only: as a bare .facts it also hit the tiles of an incident and squeezed them until their values wrapped */
 dl.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px 16px; margin: 0;

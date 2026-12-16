@@ -1,6 +1,7 @@
 """Internet line API: DSL values, FRITZ!Box events, outages, and the outage report as CSV."""
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Literal
 
@@ -8,7 +9,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 
 from .. import __version__
-from ..analysis import line
+from ..analysis import contract, line
 from ..database import repository as repo
 from ..util.tabular import CsvFormat, csv_stream
 
@@ -50,6 +51,7 @@ async def line_page(request: Request, range: Span = Query("24h"), all_events: bo
             "ts": [r["ts"] for r in stats],
             "down_kbit": [r["down_kbit"] for r in stats], "up_kbit": [r["up_kbit"] for r in stats],
             "down_max_kbit": [r["down_max_kbit"] for r in stats], "up_max_kbit": [r["up_max_kbit"] for r in stats],
+            "l2_down_kbit": [r.get("l2_down_kbit") for r in stats], "l2_up_kbit": [r.get("l2_up_kbit") for r in stats],
             "down_snr_db": [r["down_snr_db"] for r in stats], "up_snr_db": [r["up_snr_db"] for r in stats],
             "crc": [d["crc"] for d in deltas], "errored_secs": [d["errored_secs"] for d in deltas],
             "retrains": [d["retrains"] for d in deltas],
@@ -61,6 +63,79 @@ async def line_page(request: Request, range: Span = Query("24h"), all_events: bo
                 "internet targets answered a single ping from the Pi (per-minute values, kept "
                 f"{core.cfg.retention.aggregate_days:g} days).",
     }
+
+
+CONTRACT_SPANS = {"7d": 7, "30d": 30, "90d": 90, "365d": 365}
+
+
+@router.get("/contract")
+async def contract_stats(request: Request, range: Literal["7d", "30d", "90d", "365d"] = Query("30d")):
+    """How much of the time the line's rate reached the paid speed, per direction and per day."""
+    core = request.app.state.core
+    end = int(time.time())
+    start = end - CONTRACT_SPANS[range] * 86400
+    paid = core.cfg.contract
+
+    def q(c):
+        rows = [repo.decode_line(r) for r in c.execute(
+            "SELECT ts, dsl_up, down_kbit, up_kbit, l2_down_kbit, l2_up_kbit FROM line_stats "
+            "WHERE ts>=? AND ts<? ORDER BY ts", (start, end))]
+        # Highest 1-minute average actually used per day: context for the line rate, not a speed test
+        peaks: dict[str, dict] = {}
+        for r in c.execute("SELECT ts, down_bps, up_bps FROM measurements WHERE res=60 AND ts>=? AND ts<?", (start, end)):
+            day = time.strftime("%Y-%m-%d", time.localtime(r["ts"]))
+            p = peaks.setdefault(day, {"down": 0, "up": 0})
+            p["down"] = max(p["down"], r["down_bps"] or 0)
+            p["up"] = max(p["up"], r["up_bps"] or 0)
+        return rows, peaks
+
+    rows, peaks = await core.db.read(q)
+    paid_kbit = {"down": paid.down_mbit * 1000 if paid.down_mbit else None,
+                 "up": paid.up_mbit * 1000 if paid.up_mbit else None}
+    res = contract.compliance(rows, paid_kbit, end, peaks)
+    res.update(range=range, start=start, end=end, paid={"down_mbit": paid.down_mbit, "up_mbit": paid.up_mbit},
+               first_ts=rows[0]["ts"] if rows else None,
+               peak_days=core.cfg.retention.aggregate_days)
+    return res
+
+
+@router.get("/detail")
+async def dsl_detail(request: Request):
+    """Read live from the box: DSL profile, SNR per tone group, line diagnosis, layer-2 rates."""
+    core = request.app.state.core
+    src = core.fritz or core.demo_line
+    if src is None:
+        return {"available": False, "reason": "no FRITZ!Box access (enter it in Setup)"}
+    out: dict = {"available": True}
+    for key, fn in (("dsl", "dsl_detail"), ("addon", "addon_infos")):
+        try:
+            out[key] = await asyncio.to_thread(getattr(src, fn))
+        except Exception as e:  # noqa: BLE001 - each part on its own: an old box may lack one
+            out[key] = None
+            out[f"{key}_error"] = str(e)
+    if out.get("dsl") is None and out.get("addon") is None:
+        out["available"] = False
+        out["reason"] = out.get("dsl_error") or "the FRITZ!Box offers no DSL details"
+    return out
+
+
+@router.get("/priority")
+async def wan_priority(request: Request, range: Literal["1h", "6h", "24h"] = Query("6h"),
+                       start: int | None = Query(None, ge=0), end: int | None = Query(None, ge=0)):
+    """Upload by the FRITZ!Box's priority classes, from its online monitor (5-second steps).
+    start/end (at most a day apart) pick a window, e.g. around an incident."""
+    core = request.app.state.core
+    if start is not None and end is not None and 0 < end - start <= 86400:
+        pass
+    else:
+        end = int(time.time()) + 1
+        start = end - {"1h": 3600, "6h": 6 * 3600, "24h": 86400}[range]
+    rows = await core.db.read(lambda c: [dict(r) for r in c.execute(
+        "SELECT * FROM wan_prio WHERE ts>=? AND ts<? ORDER BY ts", (start, end))])
+    keys = ("down_bps", "up_bps", "rt_bps", "high_bps", "def_bps", "low_bps")
+    return {"status": core.wan_prio_status, "start": start, "end": end, "step": repo.WAN_PRIO_STEP,
+            "series": {"ts": [r["ts"] for r in rows], **{k: [r[k] for r in rows] for k in keys}},
+            "totals": {k: sum(r[k] or 0 for r in rows) for k in ("rt_bps", "high_bps", "def_bps", "low_bps")}}
 
 
 def _t(ts) -> str:

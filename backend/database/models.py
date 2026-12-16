@@ -19,7 +19,7 @@ This was not changed for tidiness: on a Raspberry Pi every write saved
 goes straight into the lifetime of the SD card.
 """
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -219,7 +219,16 @@ CREATE TABLE IF NOT EXISTS line_stats (
     down_atten    INTEGER, up_atten INTEGER,   -- 1/10 dB
     crc           INTEGER, fec INTEGER, errored_secs INTEGER, severe_secs INTEGER, retrains INTEGER,
     wan_connected INTEGER,
-    wan_uptime    INTEGER                 -- seconds since the last (re)connect
+    wan_uptime    INTEGER,                -- seconds since the last (re)connect
+    l2_down_kbit  INTEGER, l2_up_kbit INTEGER   -- net rate on layer 2 (schema 15)
+);
+
+-- The FRITZ!Box online monitor (schema 15): WAN rate in 5-second steps, upload split by the
+-- box's priority classes. bit/s. The box keeps only 100 s, so it is read every 90 s.
+CREATE TABLE IF NOT EXISTS wan_prio (
+    ts        INTEGER PRIMARY KEY,
+    down_bps  INTEGER, up_bps INTEGER,
+    rt_bps    INTEGER, high_bps INTEGER, def_bps INTEGER, low_bps INTEGER
 );
 
 -- The Pi itself, once a minute (schema 8). Port counters are cumulative since boot_ts,

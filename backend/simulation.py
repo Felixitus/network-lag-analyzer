@@ -395,6 +395,37 @@ class DemoLine:
     def wan_status(self) -> dict:
         return {"status": "Connected", "uptime_s": int(time.time() - self.synced_at), "last_error": "ERROR_NONE"}
 
+    def addon_infos(self) -> dict:
+        return {"l2_down_kbit": 52880, "l2_up_kbit": 21400, "sync_down_kbit": 54167, "sync_up_kbit": 21926,
+                "tariff_down_kbit": None, "tariff_up_kbit": None, "access": "DSL"}
+
+    def online_monitor(self) -> dict:
+        """100 s in 5 s steps, newest first: mostly real-time upload, now and then a bulk upload."""
+        r = self.rng
+        bulk = r.random() < 0.15
+        rt = [int(r.uniform(40e3, 400e3)) for _ in range(20)]
+        default = [int(r.uniform(5e3, 60e3) + (r.uniform(8e6, 18e6) if bulk else 0)) for _ in range(20)]
+        low = [int(r.uniform(0, 20e3)) for _ in range(20)]
+        return {"down": [int(r.uniform(1e6, 30e6)) for _ in range(20)], "up": [a + b + c for a, b, c in zip(rt, default, low)],
+                "realtime": rt, "high": [0] * 20, "default": default, "low": low, "mode": "VDSL"}
+
+    def dsl_detail(self) -> dict:
+        # 512 groups of 16 tones = 35 MHz (profile 35b), as a FRITZ!Box 7690 reports them: the
+        # VDSL band plan alternates download and upload bands, long lines lose the top ones.
+        r = random.Random(3)
+        down, up = [None] * 512, [None] * 512
+        for a, b in ((3, 12), (20, 51), (101, 222)):
+            for i in range(a, b):
+                down[i] = int(105 - i * 0.25 + r.uniform(-3, 3))
+        for i in range(150, 160):                     # a dip, as a radio transmitter would cause
+            down[i] = max(1, down[i] - 30)
+        for a, b in ((12, 20), (51, 101), (222, 260)):
+            for i in range(a, b):
+                up[i] = int(100 - i * 0.2 + r.uniform(-3, 3))
+        return {"profile": "35b", "modulation": "VDSL", "link": "Up", "group_down": 16, "group_up": 16,
+                "snr_down": down, "snr_up": up, "tone_khz": 4.3125, "signal_loss": 0, "cable_fault_m": None,
+                "diagnose_state": "NONE"}
+
     def device_log(self) -> list[dict]:
         now = time.time()
         rows = []

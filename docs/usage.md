@@ -65,6 +65,31 @@ every lane has its own axis and the heights are not comparable.
 
 ---
 
+### Paid speed
+
+On the **Line** page, enter the download and upload speed from your contract under "Paid speed".
+The page then shows for 7 days up to a year how much of the time the line's rate reached it - and
+90 % and 50 % of it -, the lowest and the median rate and how long there was no line at all.
+
+The basis is the rate the FRITZ!Box negotiated with the provider: the net rate on layer 2 (what is
+left for data after the DSL framing), on older values the sync rate. It is the ceiling of every
+download. Whether the provider also delivers it end to end needs a speed test under load, e.g. the
+official measurement of the Bundesnetzagentur. "Highest use" per day is the highest one-minute
+average the Pi measured - traffic, not a speed test. Time without measurements counts nowhere,
+time without DSL as "without line", never as a rate of 0.
+
+### Upload by priority and DSL details (FRITZ!OS 8.5)
+
+The FRITZ!Box's online monitor splits the upload into its priority classes: real-time and high
+(what is set under Internet → Filters → Prioritization), default and low (background). The Pi reads
+it every 90 seconds and keeps 5-second steps; the line page and every incident show it. A full
+line with little real-time but a lot of default or low traffic is a background upload pushing the
+game aside.
+
+"DSL details" reads live from the box: profile, net rate, the box's line diagnosis and the signal
+quality per frequency. The box gives the latter on its own scale without a unit, so it is shown
+as such: higher is better, a narrow dip points to interference at that frequency.
+
 ## Root cause analysis - how it decides
 
 Every rule is a separate, commented function in `backend/analysis/root_cause.py`.

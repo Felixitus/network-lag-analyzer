@@ -1,7 +1,9 @@
 // uPlot helpers: time series charts with a shared cursor, tooltip, event markers, zoom and
 // series that can be switched off in the legend.
 /* global uPlot */
-import { cssVar, fmtTime, h } from './lib.js';
+import { cssVar, fmtDate, fmtTime, h } from './lib.js';
+
+const fmtDay = ts => fmtDate(ts);
 
 const charts = new Set();
 
@@ -24,10 +26,12 @@ const p2 = n => String(n).padStart(2, '0');
 /** 24 h time axis; date only when the range spans more than a day. */
 function xValues(u, splits, axisIdx, space, incr) {
   const span = u.scales.x.max - u.scales.x.min;
+  // Ticks only at midnight (charts with one value per day): "12-14 00:00" says nothing the date does not
+  const midnight = splits.every(ts => { const d = new Date(ts * 1000); return !d.getHours() && !d.getMinutes(); });
   return splits.map(ts => {
     const d = new Date(ts * 1000);
     const hm = `${p2(d.getHours())}:${p2(d.getMinutes())}`;
-    if (incr >= 86400) return `${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+    if (incr >= 86400 || (midnight && span > 86400)) return `${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
     if (span > 86400) return `${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${hm}`;
     return incr < 60 ? `${hm}:${p2(d.getSeconds())}` : hm;
   });
@@ -52,7 +56,7 @@ function swatch(s) {
 }
 
 /** Tooltip: time, every visible series at the cursor and the incidents and events there. */
-function tooltipPlugin(specs, getMarkers) {
+function tooltipPlugin(specs, getMarkers, head = fmtTime) {
   let tt;
   return {
     hooks: {
@@ -69,7 +73,7 @@ function tooltipPlugin(specs, getMarkers) {
             h('b', null, v === null || v === undefined ? 'n/a' : s.fmt(v))));
         });
         const marks = cursorMarks(u, getMarkers());
-        tt.replaceChildren(h('div', { class: 't' }, fmtTime(ts)), ...rows,
+        tt.replaceChildren(h('div', { class: 't' }, head(ts)), ...rows,
           marks.length ? h('div', { class: 'tt-marks' }, marks.map(m => h('div', { class: 'r' },
             h('span', { class: 'tt-mark', style: { background: m.color } }), m.label))) : '');
         tt.style.display = 'block';
@@ -225,6 +229,8 @@ export function timeChart(container, specs, opts = {}) {
     points: { show: false },
   })));
   const yFmt = opts.yFmt || (v => String(v));
+  // xTime: false turns the time chart into a plain x/y chart (e.g. SNR over frequency)
+  const xTime = opts.xTime !== false;
   const uopts = {
     width: Math.max(200, container.clientWidth || 600), height,
     series,
@@ -239,14 +245,19 @@ export function timeChart(container, specs, opts = {}) {
       points: { size: 8, width: 2 },
     },
     legend: { show: false },
-    scales: { x: { time: true }, y: { range: opts.yRange || ((u, min, max) => [0, Math.max((max || 0) * 1.12, opts.yMinMax || 1)]) } },
+    scales: { x: { time: xTime }, y: { range: opts.yRange || ((u, min, max) => [0, Math.max((max || 0) * 1.12, opts.yMinMax || 1)]) } },
     axes: [
       { stroke: t.text, grid: { stroke: t.grid, width: 1 }, ticks: { stroke: t.axis, width: 1 }, font: '11px system-ui', space: 70,
-        values: xValues, show: opts.xAxis !== false, size: opts.xAxis === false ? 0 : 30 },
+        // days: one value per day - ticks on whole days, labelled with the date only
+        ...(opts.days ? { incrs: [86400, 2 * 86400, 7 * 86400, 14 * 86400, 28 * 86400] } : {}),
+        values: xTime ? xValues : (u, vals) => vals.map(opts.xFmt || String), show: opts.xAxis !== false,
+        size: opts.xAxis === false ? 0 : (opts.xLabel ? 44 : 30), label: opts.xLabel, labelSize: opts.xLabel ? 14 : 0,
+        labelFont: '11px system-ui' },
       { stroke: t.text, grid: { stroke: t.grid, width: 1 }, ticks: { show: false }, font: '11px system-ui', size: 52, space: height < 130 ? 18 : 28,
         values: (u, vals) => vals.map(yFmt), label: opts.yLabel, labelSize: opts.yLabel ? 16 : 0, labelFont: '11px system-ui' },
     ],
-    plugins: [opts.tooltip === false ? nullPlugin() : tooltipPlugin(specs, () => markers()), markerPlugin(() => markers())],
+    plugins: [opts.tooltip === false ? nullPlugin() : tooltipPlugin(specs, () => markers(), opts.days ? fmtDay : xTime ? fmtTime : (opts.xFmt || String)),
+      markerPlugin(() => markers())],
     hooks: {
       setSelect: [u => {
         if (u.select.width > 5) {

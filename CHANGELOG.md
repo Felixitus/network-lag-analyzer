@@ -10,6 +10,20 @@ versions follow [SemVer](https://semver.org/).
   double-click or "Reset zoom" goes back, and live updates no longer throw a zoomed view out.
   Clicking an entry in the legend hides that line and rescales the chart. The tooltip, and the bar
   on the timeline, name the incident and the events under the cursor.
+- **Paid speed.** Enter the download and upload speed from your contract on the line page, and it
+  shows how much of the time the line's rate reached it (and 90 % and 50 % of it), the lowest and
+  the median rate, time without a line, and a chart per day - over 7 days up to a year. Based on
+  the net rate on layer 2 the FRITZ!Box reports, the sync rate where it did not.
+- **Upload by priority** from the FRITZ!Box online monitor (FRITZ!OS 8.5): real-time, high, default
+  and low, in 5-second steps on the line page and around every incident - was the line full of the
+  game or of a background upload?
+- **DSL details**, read live: line type and profile (e.g. VDSL 35b), the net rate on layer 2, the
+  box's line diagnosis (signal loss, cable fault) and the signal quality per frequency, where a
+  narrow dip points to interference.
+
+### Fixed
+- FRITZ!Box events read before and after the box corrected its clock after a restart were stored
+  twice, one second apart. The same text within two seconds is now one entry.
 
 ### Changed
 - A calmer, more modern look: softer corners, a light shadow under cards, a translucent top bar,

@@ -278,16 +278,53 @@ def dec_analysis(value) -> dict:
 # ------------------------------------------------- internet line (FRITZ!Box)
 LINE_COLS = ("dsl_up", "down_kbit", "up_kbit", "down_max_kbit", "up_max_kbit", "down_snr", "up_snr",
              "down_atten", "up_atten", "crc", "fec", "errored_secs", "severe_secs", "retrains",
-             "wan_connected", "wan_uptime")
+             "wan_connected", "wan_uptime", "l2_down_kbit", "l2_up_kbit")
 _LINE_DB = {"down_snr_db": "down_snr", "up_snr_db": "up_snr", "down_atten_db": "down_atten", "up_atten_db": "up_atten"}
 DECI = 10            # dB in 1/10 dB, as the FRITZ!Box reports it
 INSERT_LINE = f"INSERT OR REPLACE INTO line_stats(ts, {', '.join(LINE_COLS)}) VALUES ({', '.join('?' * (len(LINE_COLS) + 1))})"
 INSERT_FRITZ_EVENT = "INSERT OR IGNORE INTO fritz_events(ts, kind, grp, msg) VALUES (?,?,?,?)"
+EVENT_CLOCK_SLACK = 2     # seconds
 
 
-def line_params(ts: int, dsl: dict | None, wan: dict | None) -> tuple:
-    """DSL values (dB, kbit/s, counters) and connection state → one line_stats row."""
-    dsl, wan = dsl or {}, wan or {}
+def insert_fritz_events(conn: sqlite3.Connection, events: list[dict]) -> int:
+    """Copies the box's log entries; returns how many were new.
+
+    The box stamps an entry with its own clock. After a restart that clock runs a little off
+    until NTP corrects it, and an entry read before and after the correction came back one
+    second apart - every one was stored twice. The same text within a few seconds is the same
+    entry; a real repeat of a message is minutes apart."""
+    n = 0
+    for e in events:
+        if conn.execute("SELECT 1 FROM fritz_events WHERE ts BETWEEN ? AND ? AND msg=? LIMIT 1",
+                        (e["ts"] - EVENT_CLOCK_SLACK, e["ts"] + EVENT_CLOCK_SLACK, e["msg"])).fetchone():
+            continue
+        conn.execute(INSERT_FRITZ_EVENT, (e["ts"], e["kind"], e["grp"], e["msg"]))
+        n += 1
+    return n
+
+
+INSERT_WAN_PRIO = ("INSERT OR REPLACE INTO wan_prio(ts, down_bps, up_bps, rt_bps, high_bps, def_bps, low_bps) "
+                   "VALUES (?,?,?,?,?,?,?)")
+WAN_PRIO_STEP = 5
+
+
+def wan_prio_rows(now: float, mon: dict) -> list[tuple]:
+    """Online monitor (newest first) → rows on a 5-second grid ending at the last full step."""
+    last = int(now) // WAN_PRIO_STEP * WAN_PRIO_STEP
+    keys = ("down", "up", "realtime", "high", "default", "low")
+    n = min((len(mon.get(k) or []) for k in keys), default=0)
+    rows = []
+    for i in range(n):
+        vals = [mon[k][i] for k in keys]
+        if all(v is None for v in vals):
+            continue
+        rows.append((last - i * WAN_PRIO_STEP, *vals))
+    return rows
+
+
+def line_params(ts: int, dsl: dict | None, wan: dict | None, addon: dict | None = None) -> tuple:
+    """DSL values (dB, kbit/s, counters), connection state and layer-2 rates → one line_stats row."""
+    dsl, wan, addon = dsl or {}, wan or {}, addon or {}
     v = {db: (None if dsl.get(k) is None else int(round(dsl[k] * DECI))) for k, db in _LINE_DB.items()}
     v.update({k: (None if dsl.get(k) is None else int(dsl[k]))
               for k in ("down_kbit", "up_kbit", "down_max_kbit", "up_max_kbit", "crc", "fec",
@@ -295,6 +332,7 @@ def line_params(ts: int, dsl: dict | None, wan: dict | None) -> tuple:
     v["dsl_up"] = None if not dsl.get("status") else int(dsl["status"].lower() == "up")
     v["wan_connected"] = None if not wan.get("status") else int(wan["status"].lower() == "connected")
     v["wan_uptime"] = wan.get("uptime_s")
+    v["l2_down_kbit"], v["l2_up_kbit"] = addon.get("l2_down_kbit"), addon.get("l2_up_kbit")
     return (int(ts), *[v.get(c) for c in LINE_COLS])
 
 
@@ -496,6 +534,7 @@ def apply_retention(conn: sqlite3.Connection, now: float, ret: Any) -> dict[str,
         ("dns_ip_history", "DELETE FROM dns_ip_history WHERE last_seen < ?", now - ret.dns_hourly_days * day),
         ("events", "DELETE FROM events WHERE ts_start < ?", now - ret.event_days * day),
         ("line_stats", "DELETE FROM line_stats WHERE ts < ?", now - ret.line_days * day),
+        ("wan_prio", "DELETE FROM wan_prio WHERE ts < ?", cut_det),
         ("pi_health", "DELETE FROM pi_health WHERE ts < ?", now - ret.aggregate_days * day),
         ("device_presence", "DELETE FROM device_presence WHERE ts_end < ?", now - ret.event_days * day),
         ("fritz_events", "DELETE FROM fritz_events WHERE ts < ?", now - ret.line_days * day),
@@ -531,6 +570,7 @@ TIME_TABLES: dict[str, tuple[str, str]] = {
     "dns_ip_history": ("last_seen", "Which device held which IP"),
     "events": ("ts_start", "Detected events"),
     "line_stats": ("ts", "Internet line values (FRITZ!Box)"),
+    "wan_prio": ("ts", "Upload by priority (FRITZ!Box online monitor)"),
     "pi_health": ("ts", "Raspberry Pi health"),
     "device_presence": ("ts_end", "When devices were in the network"),
     "fritz_events": ("ts", "FRITZ!Box event log"),

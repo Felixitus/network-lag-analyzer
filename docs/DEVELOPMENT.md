@@ -12,7 +12,7 @@ Language: **English** - UI, comments, commit messages, log messages, tests, docs
 ## Commands
 
 ```bash
-python3 -m pytest tests -q                    # all tests (currently 543, must be green)
+python3 -m pytest tests -q                    # all tests (currently 555, must be green)
 node --test tests/frontend/*.test.mjs         # web UI helpers (needs frontend/package.json, see CI)
 NLA_DEV_MODE=1 NLA_DATA_DIR=/tmp/nla NLA_CONFIG=/nonexistent.yaml \
   NLA_PORT=8088 python3 -m backend.main       # dev mode with simulated data
@@ -93,6 +93,7 @@ backend/
     category_usage.py     categories per device: lookups, active hours, estimates - kept apart
     backfill.py           fills gaps afterwards from Pi-hole's log (DNS minutes, presence by DNS hours)
     lan_health.py         network health: DHCP requests and servers, address conflicts, router address, ARP
+    contract.py           paid speed against the line's rate: share of time, per day
   data/domain_categories.yaml   shipped category rules (hand-maintained)
   database/
     models.py             schema + SCHEMA_VERSION
@@ -164,6 +165,11 @@ Do not walk into them again - the tests for them are there on purpose.
 * **An incident open at shutdown stays open in the database.** The correlator keeps the open
   incident in memory only; the row had no end, and the charts drew it as a band up to "now" -
   six of them tinted every chart red for a month. `close_orphaned_incidents` ends them on start.
+* **The FRITZ!Box clock is off after its restart.** Entries of its event log read before and after
+  NTP corrected it came back one second apart and were stored twice. `insert_fritz_events` treats
+  the same text within two seconds as one entry.
+* **The online monitor's `*_bps` fields are bytes per second** (`max_us` = upload sync / 8), and
+  the box keeps only 100 s of them - hence the 90 s read interval.
 * **The stored FRITZ!Box password is bound to its address.** Changing the FRITZ!Box
   host or the gateway without re-entering the password is rejected; otherwise any
   LAN device could redirect the login to its own server.

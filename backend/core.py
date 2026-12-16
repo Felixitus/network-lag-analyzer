@@ -26,7 +26,7 @@ from .analysis.root_cause import CATEGORY_LABELS, Window
 from .collectors.devices import DeviceRegistry
 from .collectors.dhcp_log import DhcpLog
 from .collectors.dns import DnsProber
-from .collectors.fritzbox import FritzClient
+from .collectors.fritzbox import FritzActionUnsupported, FritzClient
 from .collectors.ftl_queries import FtlQueryLog
 from .collectors.pihole import PiholeReader, read_dhcp_leases
 from .collectors.ping import IcmpProber, ProbeScheduler, ProbeTarget
@@ -106,6 +106,8 @@ class Core:
         self.fritz: FritzClient | None = None
         self.fritz_status: dict = {"enabled": False}
         self.line_status: dict = {"enabled": False}
+        self.wan_prio_status: dict = {"ok": None}
+        self.demo_line = None            # dev mode: the simulated line also answers the detail view
         self.pi_health: dict = {}
         self.alerts = Alerts()
         self.update_info: dict | None = None
@@ -206,7 +208,10 @@ class Core:
             from .simulation import DemoLine, demo_line_history
             rows = demo_line_history(time.time())
             await self.db.write(lambda c: c.executemany(repo.INSERT_LINE, rows))
-            self.tasks.append(asyncio.create_task(self._line_loop(DemoLine()), name="line"))
+            demo_line = DemoLine()
+            self.demo_line = demo_line
+            self.tasks.append(asyncio.create_task(self._line_loop(demo_line), name="line"))
+            self.tasks.append(asyncio.create_task(self._wan_prio_loop(demo_line), name="wan_prio"))
         else:
             await self._start_collectors()
 
@@ -325,6 +330,7 @@ class Core:
                 self.fritz_status = {"enabled": True, "host": host, "ok": None}
                 self.tasks.append(asyncio.create_task(self._fritz_loop(), name="fritz"))
                 self.tasks.append(asyncio.create_task(self._line_loop(self.fritz), name="line"))
+                self.tasks.append(asyncio.create_task(self._wan_prio_loop(self.fritz), name="wan_prio"))
         self._start_capture()
 
     def _log_start(self, c) -> None:
@@ -646,6 +652,27 @@ class Core:
     LINE_INTERVAL = 300      # DSL values: they change slowly, and every row is a write to the SD card
     LOG_INTERVAL = 900       # the box keeps a few hundred entries, so 15 minutes lose nothing
 
+    WAN_PRIO_INTERVAL = 90   # the online monitor holds 100 s: read it before it runs out
+
+    async def _wan_prio_loop(self, src) -> None:
+        """The box's online monitor: upload by priority class, kept next to our own measurements.
+        A box without it ends the loop after saying so once."""
+        while True:
+            try:
+                mon = await asyncio.to_thread(src.online_monitor)
+                rows = repo.wan_prio_rows(time.time(), mon)
+                if rows:
+                    await self.db.write(lambda c: c.executemany(repo.INSERT_WAN_PRIO, rows))
+                self.wan_prio_status = {"ok": True, "mode": mon.get("mode")}
+            except FritzActionUnsupported as e:
+                log.info("FRITZ!Box has no online monitor (%s) - upload by priority not available", e)
+                self.wan_prio_status = {"ok": False, "error": "not offered by this FRITZ!Box"}
+                return
+            except Exception as e:  # noqa: BLE001 - one failed read must not end the loop
+                log.warning("Online monitor not readable: %s", e)
+                self.wan_prio_status = {"ok": False, "error": str(e)}
+            await asyncio.sleep(self.WAN_PRIO_INTERVAL)
+
     async def _line_loop(self, src) -> None:
         """Internet line values and the FRITZ!Box event log. Its own task: a box without DSL or
         without some action must neither stop the host list nor the measurements."""
@@ -663,20 +690,25 @@ class Core:
                 wan = await asyncio.to_thread(src.wan_status)
             except Exception as e:  # noqa: BLE001
                 errors.append(f"Connection state: {type(e).__name__}: {e}")
+            addon = None
+            if dsl is not None and hasattr(src, "addon_infos"):
+                try:
+                    addon = await asyncio.to_thread(src.addon_infos)
+                except Exception as e:  # noqa: BLE001 - older boxes lack it, the rest goes on
+                    log.debug("Layer 2 rates not available: %s", e)
             if dsl is not None or wan is not None:
-                row = repo.line_params(int(now), dsl, wan)
+                row = repo.line_params(int(now), dsl, wan, addon)
                 await self.db.write(lambda c: c.execute(repo.INSERT_LINE, row))
             if now - last_log >= self.LOG_INTERVAL:
                 try:
                     evs = [e for e in (line.parse_event(x) for x in await asyncio.to_thread(src.device_log)) if e]
-                    await self.db.write(lambda c: c.executemany(
-                        repo.INSERT_FRITZ_EVENT, [(e["ts"], e["kind"], e["grp"], e["msg"]) for e in evs]))
+                    await self.db.write(lambda c: repo.insert_fritz_events(c, evs))
                     last_log = now
                 except Exception as e:  # noqa: BLE001
                     errors.append(f"Event log: {type(e).__name__}: {e}")
             level, notes = line.assess(dsl)
             self.line_status = {"enabled": True, "ok": not errors, "error": "; ".join(errors) or None, "ts": now,
-                                "dsl": dsl, "wan": wan, "level": level, "notes": notes,
+                                "dsl": dsl, "wan": wan, "addon": addon, "level": level, "notes": notes,
                                 "has_dsl": dsl is not None}
             await asyncio.sleep(self.LINE_INTERVAL)
 

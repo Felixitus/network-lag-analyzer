@@ -196,3 +196,13 @@ test('markers carry readable labels for incidents, lag reports and events', () =
   assert.deepEqual(m.ticks.map(t => t.label), ['Gaming PC connection', 'SOMETHING_NEW']);
   assert.deepEqual(m.bands.map(b => b.label), ['Incident: Wi-Fi to the gaming PC', 'Lag report']);
 });
+
+test('the priority chart shows a pause of the online monitor as a gap, not as a line', async () => {
+  const { prioColumns, prioShares } = await import('../../frontend/js/pages/common.js');
+  const s = { ts: [100, 105, 200], up_bps: [8, 9, 10], rt_bps: [4, 5, 6], high_bps: [0, 0, 0], def_bps: [4, 4, 4], low_bps: [0, 0, 0] };
+  const [ts, up] = prioColumns(s, 5, 50, 300);
+  assert.deepEqual(ts, [50, 100, 105, 110, 200, 300]);
+  assert.deepEqual(up, [null, 8, 9, null, 10, null]);
+  assert.equal(prioShares({ rt_bps: 75, high_bps: 0, def_bps: 25, low_bps: 0 }), 'real-time 75 % · default 25 %');
+  assert.equal(prioShares({ rt_bps: 0, high_bps: 0, def_bps: 0, low_bps: 0 }), null);
+});

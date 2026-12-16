@@ -80,6 +80,21 @@ def _newest_rate(history: str | None) -> float | None:
     return float(first) if first.isdigit() else None
 
 
+def _int_list(text: str | None) -> list[int | None]:
+    """'5,12,,7' → [5, 12, None, 7]: comma separated numbers as the box sends its histories."""
+    return [int(x) if x.strip().lstrip("-").isdigit() else None for x in (text or "").split(",")] if text else []
+
+
+def _int(v: str | None) -> int | None:
+    return int(v) if v not in (None, "") and str(v).lstrip("-").isdigit() else None
+
+
+# Per-tone SNR: 0 marks a tone group the direction does not use, 255 one without a value
+# (ITU-T G.997.1). Both are "not measured", never a value.
+SNR_NO_VALUE = (0, 255)
+TONE_KHZ = 4.3125                  # VDSL2 sub-carrier spacing
+
+
 def _xml_text(root: ET.Element, tag: str) -> str | None:
     el = root.find(f".//{tag}")
     return el.text if el is not None else None
@@ -252,6 +267,63 @@ class FritzClient:
         if down is None or up is None:
             raise FritzError("WAN rate not available: neither GetAddonInfos nor the link utilization")
         return down * 8, up * 8
+
+    def online_monitor(self) -> dict:
+        """The box's online monitor: the last 100 s in 5-second steps, newest first, in bit/s.
+        Upload split by the box's priority classes (real-time, high, default, low). The box
+        names the fields *_bps, but they are bytes per second (max_us is the upload sync rate / 8)."""
+        d = self.soap(SVC_WAN_COMMON, "X_AVM-DE_GetOnlineMonitor", {"NewSyncGroupIndex": "0"})
+
+        def bits(key: str) -> list[int | None]:
+            return [None if v is None else v * 8 for v in _int_list(d.get(f"New{key}"))]
+        return {"down": bits("ds_current_bps"), "up": bits("us_current_bps"),
+                "realtime": bits("prio_realtime_bps"), "high": bits("prio_high_bps"),
+                "default": bits("prio_default_bps"), "low": bits("prio_low_bps"),
+                "mode": d.get("NewSyncGroupMode") or None}
+
+    def addon_infos(self) -> dict:
+        """Line rates beside the sync rate: the net rate on layer 2 (what is left for data after
+        the DSL framing), the gross rate and - if the provider sends it - the booked tariff."""
+        d = self.soap(SVC_WAN_COMMON, "X_AVM-DE_GetAddonInfos")
+
+        def kbit(key: str) -> int | None:
+            v = _int(d.get(f"NewX_AVM-DE_{key}"))
+            return v // 1000 if v else None          # 0 = not reported
+        return {"l2_down_kbit": kbit("L2Downstream"), "l2_up_kbit": kbit("L2Upstream"),
+                "sync_down_kbit": kbit("SyncDownstream"), "sync_up_kbit": kbit("SyncUpstream"),
+                "tariff_down_kbit": kbit("TariffDataRateDownstream"), "tariff_up_kbit": kbit("TariffDataRateUpstream"),
+                "access": d.get("NewX_AVM-DE_WANAccessType") or None}
+
+    def dsl_detail(self) -> dict | None:
+        """DSL profile and the SNR of every tone group, plus the box's own line diagnosis.
+        None on boxes without DSL. The per-tone values are the box's raw scale (higher = better);
+        AVM does not document a unit, so they are shown as such and not turned into dB."""
+        try:
+            d = self.soap(SVC_DSL, "X_AVM-DE_GetDSLInfo")
+        except FritzActionUnsupported:
+            return None
+        diag = {}
+        try:
+            diag = self.soap(SVC_DSL, "X_AVM-DE_GetDSLDiagnoseInfo")
+        except (FritzActionUnsupported, FritzError):
+            pass
+
+        def tones(key: str) -> list[int | None]:
+            return [None if v is None or v in SNR_NO_VALUE else v for v in _int_list(d.get(key))]
+        loss = _int(diag.get("NewX_AVM-DE_DSLSignalLossTime"))
+        cable = _int(diag.get("NewX_AVM-DE_CableNokDistance"))
+        return {
+            "profile": d.get("NewCurrentProfile") or None, "modulation": d.get("NewModulationType") or None,
+            "link": d.get("NewLinkStatus") or None,
+            "group_down": _int(d.get("NewSNRGds")) or 1, "group_up": _int(d.get("NewSNRGus")) or 1,
+            "snr_down": tones("NewSNRpsds"), "snr_up": tones("NewSNRpsus"),
+            "tone_khz": TONE_KHZ,
+            # AVM documents no unit for the time of the last signal loss: 0 means none, any other
+            # value is passed on as reported instead of being guessed into a date.
+            "signal_loss": loss,
+            "cable_fault_m": cable or None,          # 0 = none found
+            "diagnose_state": diag.get("NewX_AVM-DE_DSLDiagnoseState") or None,
+        }
 
     def link_capacity(self) -> tuple[float | None, float | None]:
         """(down_bps, up_bps) sync/link rate of the WAN line."""
