@@ -194,7 +194,8 @@ export function prioColumns(series, step = 5, start = null, end = null) {
   const pushNull = t => { ts.push(t); cols.forEach(c => c.push(null)); };
   if (start !== null && (!series.ts.length || series.ts[0] - start > 2 * step)) pushNull(start);
   series.ts.forEach((t, i) => {
-    if (ts.length && t - ts[ts.length - 1] > 2 * step) pushNull(ts[ts.length - 1] + step);
+    // a gap only after a measured step - after the padding at the start it already is one
+    if (i && t - series.ts[i - 1] > 2 * step) pushNull(series.ts[i - 1] + step);
     ts.push(t);
     keys.forEach((k, j) => cols[j].push(series[k][i]));
   });
