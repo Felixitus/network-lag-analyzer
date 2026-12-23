@@ -34,7 +34,7 @@ from .collectors.traceroute import Tracer
 from .config import Config, build_config, fritz_target, load_yaml
 from .database import repository as repo
 from .database.repository import Database
-from .util import netinfo
+from .util import netinfo, secretbox
 from .util.loadguard import LoadGuard
 
 log = logging.getLogger("nla.core")
@@ -107,7 +107,8 @@ class Core:
         self.fritz_status: dict = {"enabled": False}
         self.line_status: dict = {"enabled": False}
         self.wan_prio_status: dict = {"ok": None}
-        self.demo_line = None            # dev mode: the simulated line also answers the detail view
+        self.demo_line = None
+        self._skey: bytes | None = None            # dev mode: the simulated line also answers the detail view
         self.pi_health: dict = {}
         self.alerts = Alerts()
         self.update_info: dict | None = None
@@ -169,7 +170,7 @@ class Core:
     async def start(self) -> None:
         self.loop = asyncio.get_running_loop()
         await self.db.init()
-        overrides = await self.db.read(lambda c: repo.get_setting(c, "config_overrides", {}))
+        overrides = await self._read_overrides(seal_plain=True)
         if overrides:
             try:
                 self.cfg = build_config(self.yaml_data, overrides)
@@ -1848,6 +1849,22 @@ class Core:
         return pi_health.link_verdict(gw, lan, self.cfg.thresholds.packet_loss_warning)
 
     # ================================================================== settings
+    def _secret_key(self) -> bytes:
+        if self._skey is None:
+            self._skey = secretbox.load_key(self.cfg.data_dir)
+        return self._skey
+
+    async def _read_overrides(self, seal_plain: bool = False) -> dict:
+        """The settings from the web UI, passwords decrypted. On start, values still stored in
+        plain text (from before they were encrypted) are encrypted in place."""
+        stored = await self.db.read(lambda c: repo.get_setting(c, "config_overrides", {})) or {}
+        overrides, plain = secretbox.unseal(stored, self._secret_key())
+        if plain and seal_plain:
+            sealed = secretbox.seal(overrides, self._secret_key())
+            await self.db.write(lambda c: repo.set_setting(c, "config_overrides", sealed))
+            log.info("Stored passwords are now encrypted (key: %s)", secretbox.KEY_FILE)
+        return overrides
+
     async def update_settings(self, patch: dict) -> dict:
         from .config import EDITABLE_SECTIONS, RESTART_SECTIONS, deep_merge
         bad = set(patch) - EDITABLE_SECTIONS
@@ -1870,7 +1887,7 @@ class Core:
                 if patch["notify"].get(k) in ("********", None):
                     patch["notify"].pop(k, None)
                     kept_secrets.add(k)
-        overrides = await self.db.read(lambda c: repo.get_setting(c, "config_overrides", {}))
+        overrides = await self._read_overrides()
         merged = deep_merge(overrides, patch)
         new_cfg = build_config(self.yaml_data, merged)   # validates (raises on errors)
         # The stored password only goes to the address it was entered for.
@@ -1889,7 +1906,8 @@ class Core:
             if (secret in kept_secrets and getattr(self.cfg.notify, secret) and getattr(new_cfg.notify, where[0])
                     and any(getattr(new_cfg.notify, f) != getattr(self.cfg.notify, f) for f in where)):
                 raise ValueError(f"The server for the {label} is changing - please re-enter the {label} as well.")
-        await self.db.write(lambda c: repo.set_setting(c, "config_overrides", merged))
+        sealed = secretbox.seal(merged, self._secret_key())
+        await self.db.write(lambda c: repo.set_setting(c, "config_overrides", sealed))
         old = self.cfg
         self.cfg = new_cfg
         # changes that take effect immediately

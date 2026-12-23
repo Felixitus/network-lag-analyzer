@@ -19,13 +19,15 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import os
 import re
 import secrets
 import time
+from typing import Iterable
 
 from fastapi import Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from ..database.repository import get_setting, set_setting
@@ -155,6 +157,36 @@ async def session_alive(core, token: str | None) -> bool:
     return await core.db.read(lambda c: check_session(c, token, core.cfg.security.idle_hours)) is not None
 
 
+# Names only a local resolver answers: nobody can register them in public DNS and point them at
+# this Pi from a web page.
+LOCAL_SUFFIXES = (".local", ".lan", ".home", ".hole", ".home.arpa", ".internal", ".fritz.box", ".localdomain", ".localhost")
+
+
+def host_allowed(host: str | None, extra: Iterable[str] = ()) -> bool:
+    """Whether a request's Host header names this Pi the way a browser in the LAN would.
+
+    A web page on the internet can make its own domain resolve to the Pi's address (DNS
+    rebinding) and then talk to the web UI as "same origin". It cannot do that with an IP
+    address, a single-label name or a local-only suffix, so those pass; any other name must be
+    listed in server.allowed_hosts."""
+    if not host:
+        return False
+    h = host.strip().lower()
+    if h.startswith("["):                                  # [IPv6]:port
+        h = h[1:].split("]", 1)[0]
+    elif h.count(":") == 1:
+        h = h.split(":", 1)[0]
+    h = h.rstrip(".")
+    try:
+        ipaddress.ip_address(h)
+        return True
+    except ValueError:
+        pass
+    if not h or "." not in h or h == "localhost" or h.endswith(LOCAL_SUFFIXES):
+        return bool(h)
+    return h in {e.strip().lower().rstrip(".") for e in extra}
+
+
 def client_ip(request: Request) -> str:
     # proxy_headers is off in uvicorn: X-Forwarded-For cannot fake the address.
     return request.client.host if request.client else "?"
@@ -168,6 +200,9 @@ class SecurityMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next):
         path = request.url.path
+        if not host_allowed(request.headers.get("host"), self.core.cfg.server.allowed_hosts):
+            return PlainTextResponse("Unknown host name. Open the web UI by the Pi's address, or add the name "
+                                     "to server.allowed_hosts in config.yaml.", status_code=421)
         if path.startswith("/api/"):
             if request.method in UNSAFE:
                 cookie = request.cookies.get(CSRF_COOKIE)

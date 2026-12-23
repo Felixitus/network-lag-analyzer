@@ -206,3 +206,23 @@ test('the priority chart shows a pause of the online monitor as a gap, not as a 
   assert.equal(prioShares({ rt_bps: 75, high_bps: 0, def_bps: 25, low_bps: 0 }), 'real-time 75 % · default 25 %');
   assert.equal(prioShares({ rt_bps: 0, high_bps: 0, def_bps: 0, low_bps: 0 }), null);
 });
+
+test('the sparkline breaks at unmeasured minutes and hatches them', async () => {
+  const { sparkSegments, gapRuns } = await import('../../frontend/js/pages/overview.js');
+  const v = [10, 20, null, null, 30, null, 40];
+  const segs = sparkSegments(v, 0, 40, 60, 28);
+  assert.equal(segs.length, 3);
+  assert.deepEqual(segs.map(s => s.length), [2, 1, 1]);
+  assert.deepEqual(gapRuns(v), [[2, 3], [5, 5]]);
+  assert.deepEqual(gapRuns([1, 2]), []);
+});
+
+test('the overview verdict says since when all is fine and what the last incident was', async () => {
+  const { verdictText } = await import('../../frontend/js/pages/overview.js');
+  const v = { kind: 'fine', since: 1000, recent: 1, last_incident: { id: 1, source: 'auto', ts_start: 900, cause: 'Wi-Fi' } };
+  const t = verdictText(v, 1000 + 3 * 3600 + 12 * 60);
+  assert.equal(t.title, 'All fine for 3 h 12 min');
+  assert.match(t.sub, /^1 incident in the last 24 h · last: .*, Wi-Fi$/);
+  assert.equal(verdictText({ kind: 'fine', since: null, recent: 0, last_incident: null }, 5).title, 'All fine - no incident recorded yet');
+  assert.deepEqual(verdictText({ kind: 'problem', text: 'Router: No answer', detail: 'd' }, 0), { title: 'Router: No answer', sub: 'd' });
+});

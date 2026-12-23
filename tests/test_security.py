@@ -283,3 +283,39 @@ def test_bind_address_auto_never_means_every_interface(monkeypatch):
     with pytest.raises(SystemExit):
         main.bind_address("auto", dev_mode=False)
     assert main.bind_address("0.0.0.0", dev_mode=False) == "0.0.0.0"   # only if explicitly configured
+
+
+def test_web_ui_answers_only_to_names_a_web_page_cannot_point_at_the_pi():
+    from backend.api.security import host_allowed
+    for ok in ("192.0.2.10:8088", "192.0.2.10", "[2001:db8::1]:8443", "raspberrypi", "raspberrypi:8088",
+               "localhost:8088", "pi.local", "nla.lan:8088", "pi.fritz.box", "pi.home.arpa", "pi.hole:8088", "testserver"):
+        assert host_allowed(ok), ok
+    # a public name: could resolve to the Pi from a foreign web page (DNS rebinding)
+    for bad in ("attacker.example", "attacker.example:8088", "local.attacker.example", "", None):
+        assert not host_allowed(bad), bad
+    assert host_allowed("nla.example:8088", ["NLA.example"])
+
+
+def test_a_request_with_a_foreign_host_name_is_refused(client):
+    r = client.get("/api/health", headers={"Host": "attacker.example"})
+    assert r.status_code == 421 and "allowed_hosts" in r.text
+    assert client.get("/api/health").status_code == 200
+
+
+def test_a_password_from_the_web_ui_is_stored_encrypted_and_read_back_on_start(client, env):
+    import asyncio
+    core = client.app.state.core
+    login(client)
+    try:
+        r = client.put("/api/settings", json={"pihole": {"api_password": "pihole-app-pw"}}, headers=csrf(client))
+        assert r.status_code == 200
+    finally:
+        logout(client)
+    db = sqlite3.connect(str(env / "nla.sqlite3"))
+    stored = db.execute("SELECT value FROM settings WHERE key='config_overrides'").fetchone()[0]
+    db.close()
+    assert "pihole-app-pw" not in stored and "enc:v1:" in stored
+    # what a restart reads
+    over = asyncio.run_coroutine_threadsafe(core._read_overrides(), core.loop).result(10)
+    assert over["pihole"]["api_password"] == "pihole-app-pw"
+    assert core.cfg.pihole.api_password == "pihole-app-pw"

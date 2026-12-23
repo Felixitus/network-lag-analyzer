@@ -26,6 +26,15 @@ versions follow [SemVer](https://semver.org/).
   twice, one second apart. The same text within two seconds is now one entry.
 
 ### Changed
+- **Overview at a glance.** One line on top says whether everything is fine and for how long, or
+  what is wrong right now. Internet, router, line and devices get a tile with the last hour as a
+  small line against what is normal here (the middle of the last 7 days) and, with a paid speed
+  set, the week's share at it; the other sources became a row of chips. Unmeasured minutes are
+  hatched, as in the charts.
+- **Live values with context.** Ping, jitter and the router show where the value sits between
+  the normal range and the warning; packet loss adds one block per minute of the last five. The
+  line load shows download and upload against the line's rate and which device fills it, when
+  traffic per device is measured.
 - A calmer, more modern look: softer corners, a light shadow under cards, a translucent top bar,
   the current page highlighted in the navigation, segmented range pickers with a raised selection,
   and areas under lines that fade towards the axis. On a phone the range pickers scroll sideways

@@ -146,6 +146,41 @@ hr.sep { border: 0; border-top: 1px solid var(--border); margin: 12px 0; }
 
 /* ------------------------------------------------------------ Lag button */
 .lag-card { display: flex; flex-direction: column; gap: 10px; }
+.status-wrap.status-wrap-3 { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) 280px; }
+.kpi-card { display: flex; flex-direction: column; gap: 12px; }
+.kpi-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px;
+  color: var(--text-secondary); font-weight: 600; }
+.kpi-state { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--text-primary); }
+.kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.kpi { min-width: 0; }
+.kpi-label { font-size: 12px; color: var(--text-secondary); font-weight: 500; }
+.kpi-value { font-size: 26px; font-weight: 650; margin-top: 2px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.kpi-value .unit { font-size: 13px; font-weight: 500; color: var(--text-secondary); margin-left: 3px; }
+.kpi.na .kpi-value { font-size: 15px; color: var(--text-muted); font-weight: 500; margin-top: 8px; }
+.kpi.lvl-warning .kpi-value { color: var(--warning-ink); }
+.kpi.lvl-critical .kpi-value { color: var(--critical-ink); }
+.kpi-range { position: relative; height: 8px; margin: 8px 0 6px; border-radius: 4px; background: var(--grid); }
+.kpi-band { position: absolute; top: 0; bottom: 0; background: var(--good); opacity: .35; border-radius: 4px; }
+.kpi-warn { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--warning); border-radius: 1px; }
+.kpi-dot { position: absolute; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%;
+  background: var(--accent); border: 2px solid var(--surface-1); transition: left .3s; }
+.kpi-dot.warning { background: var(--warning); }
+.kpi-dot.critical { background: var(--critical); }
+.kpi-blocks { display: flex; gap: 3px; height: 8px; margin: 8px 0 6px; }
+.kpi-block { flex: 1; border-radius: 2px; background: var(--good); opacity: .6; }
+.kpi-block.warning { background: var(--warning); opacity: 1; }
+.kpi-block.critical { background: var(--critical); opacity: 1; }
+.kpi-block.na { opacity: 1; background: repeating-linear-gradient(135deg, var(--grid) 0 3px, transparent 3px 6px); }
+.kpi-foot { font-size: 11px; color: var(--text-muted); line-height: 1.35; }
+.kpi-foot.warn { color: var(--warning-ink); }
+.load-row { display: flex; flex-direction: column; gap: 5px; }
+.load-top { display: flex; justify-content: space-between; font-size: 13px; gap: 8px; }
+.load-value { font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
+.load-value b { color: var(--text-primary); font-size: 16px; }
+.load-track { height: 10px; border-radius: 5px; background: var(--grid); overflow: hidden; }
+.load-fill { height: 100%; width: 0; background: var(--accent); border-radius: 5px; transition: width .4s; }
+.load-fill.warning { background: var(--warning); }
+.load-fill.critical { background: var(--critical); }
 .lag-btn { width: 100%; flex: 1; min-height: 96px; border: 0; border-radius: var(--radius); cursor: pointer;
   background: var(--critical);   /* without color-mix the gradient below is dropped, this stays */
   background: linear-gradient(180deg, color-mix(in srgb, var(--critical) 88%, #fff), var(--critical)); color: #fff; font-size: 20px; font-weight: 800; letter-spacing: .03em;
@@ -376,6 +411,8 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 @media (max-width: 1200px) {
   .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .status-wrap { grid-template-columns: 1fr; }
+  .status-wrap.status-wrap-3 { grid-template-columns: 1fr; }
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lag-btn { min-height: 72px; }
 }
 @media (max-width: 900px) {
@@ -411,6 +448,32 @@ a.light:hover { border-color: var(--accent); transform: translateY(-1px); box-sh
 .light.lvl-warning { box-shadow: inset 0 -3px 0 var(--warning); }
 .light.lvl-critical { box-shadow: inset 0 -3px 0 var(--critical); background: var(--critical-wash); }
 .light.lvl-unknown .light-value { color: var(--text-muted); font-weight: 500; font-size: 16px; }
+.light-spark { display: block; width: 100%; height: 28px; margin-top: 10px; overflow: visible; }
+.spark-line { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.spark-dot { fill: var(--accent); }
+.spark-band { fill: var(--good); opacity: .14; }
+.spark-hatch { fill: var(--grid); }
+.light-meter { margin-top: 18px; }
+.light-foot { font-size: 11px; color: var(--text-muted); margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.light-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.light-chip { display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; font-size: 12.5px; color: inherit;
+  text-decoration: none; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-1); }
+a.light-chip:hover { border-color: var(--accent); }
+.light-chip.lvl-warning { border-color: var(--warning); }
+.light-chip.lvl-critical { border-color: var(--critical); background: var(--critical-wash); }
+.verdict { display: flex; align-items: center; gap: 14px; padding: 14px 18px; margin-bottom: 12px; color: inherit;
+  text-decoration: none; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-1); }
+.verdict.lvl-good { border-color: color-mix(in srgb, var(--good) 45%, transparent); background: color-mix(in srgb, var(--good) 8%, var(--surface-1)); }
+.verdict.lvl-warning { border-color: var(--warning); background: color-mix(in srgb, var(--warning) 9%, var(--surface-1)); }
+.verdict.lvl-critical { border-color: var(--critical); background: var(--critical-wash); }
+a.verdict:hover { border-color: var(--accent); }
+.verdict-icon { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+  font-weight: 700; font-size: 17px; color: var(--surface-1); background: var(--text-muted); }
+.verdict-icon.good { background: var(--good); }
+.verdict-icon.warning { background: var(--warning); }
+.verdict-icon.critical { background: var(--critical); }
+.verdict-title { font-size: 18px; font-weight: 650; }
+.verdict-sub { font-size: 13px; color: var(--text-secondary); margin-top: 2px; }
 
 .otl { display: grid; gap: 6px; }
 .otl-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: center; gap: 10px; }

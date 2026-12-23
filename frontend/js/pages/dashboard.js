@@ -23,14 +23,32 @@ export async function mount(main, { store }) {
         + `the root cause analysis waits ${Math.round(st0.analysis_delay || 0)} s for complete data.`) : null)));
 
   // ---------------------------------------------------------------- tiles + LAG button
-  const tiles = h('div', { class: 'tiles', role: 'list' });
-  const T = {};
-  for (const [key, label] of [['internet', 'Internet'], ['ping', 'Ping'], ['jitter', 'Jitter'], ['loss', 'Packet Loss'],
-    ['gw', 'Gateway'], ['down', 'Download'], ['up', 'Upload']]) {
-    const v = h('div', { class: 'value' }, '…'), f = h('div', { class: 'foot' }, '');
-    const el = h('div', { class: 'tile', role: 'listitem' }, h('div', { class: 'label' }, label), v, f);
-    T[key] = { el, v, f }; tiles.append(el);
-  }
+  // Quality: what the connection feels like. Load: how full the line is. Each value with what is
+  // normal here (7 days) and where the warning starts - a bare "18 ms" says nothing on its own.
+  const M = {};
+  const metric = (key, label) => {
+    const v = h('div', { class: 'kpi-value' }, '…'), bar = h('div', { class: 'kpi-range' }), f = h('div', { class: 'kpi-foot' });
+    const el = h('div', { class: 'kpi', role: 'listitem' }, h('div', { class: 'kpi-label' }, label), v, bar, f);
+    M[key] = { el, v, bar, f };
+    return el;
+  };
+  const stateBox = h('span', { class: 'kpi-state' });
+  const qualityCard = h('div', { class: 'card kpi-card' },
+    h('div', { class: 'kpi-head' }, h('span', null, 'Connection quality'), stateBox),
+    h('div', { class: 'kpi-grid', role: 'list' }, metric('ping', 'Ping'), metric('jitter', 'Jitter'), metric('loss', 'Packet loss'),
+      metric('gw', 'Router')));
+  const L = {};
+  const loadRow = (key, label) => {
+    const v = h('span', { class: 'load-value' }), fill = h('div', { class: 'load-fill' }), f = h('div', { class: 'kpi-foot' });
+    L[key] = { v, fill, f, track: h('div', { class: 'load-track' }, fill) };
+    return h('div', { class: 'load-row' }, h('div', { class: 'load-top' }, h('span', null, label), v), L[key].track, f);
+  };
+  const loadSrc = h('span', { class: 'muted' });
+  const loadCard = h('div', { class: 'card kpi-card' },
+    h('div', { class: 'kpi-head' }, h('span', null, 'Line load'), loadSrc),
+    loadRow('down', '↓ Download'), loadRow('up', '↑ Upload'));
+  let base = null;     // normal ranges, thresholds and the line's rate from api/baseline
+  const lossRing = [];  // [ts, loss %] of the last 5 minutes, for the per-minute blocks
   let lagWindow = 30;
   const lagBtn = h('button', { class: 'lag-btn', type: 'button' }, 'I just had lag', h('small', null, 'analyzes the last seconds right away'));
   lagBtn.addEventListener('click', async () => {
@@ -46,7 +64,7 @@ export async function mount(main, { store }) {
     h('div', { class: 'row small' }, h('span', { class: 'muted' }, 'Time span:'),
       segmented([[10, '10 s'], [30, '30 s'], [60, '60 s'], [300, '5 min']], 30, v => { lagWindow = v; })),
     gamingBox);
-  main.append(h('div', { class: 'status-wrap' }, tiles, lagCard));
+  main.append(h('div', { class: 'status-wrap status-wrap-3' }, qualityCard, loadCard, lagCard));
 
   // ---------------------------------------------------------------- charts
   const sync = 'dash';
@@ -132,38 +150,100 @@ export async function mount(main, { store }) {
     ch.forEach(c => c.setMarkers(mk));
   }
   await loadHistory();
+  if (data) data.ts.forEach((t, i) => lossRing.push([t, data.loss[0][i]]));
+  async function loadBase() {
+    try { base = await api('api/baseline'); } catch { base = null; }
+  }
+  await loadBase();
+
+  const ms = v => (v === null || v === undefined ? null : v < 10 ? v.toFixed(1) : String(Math.round(v)));
+
+  /** A horizontal scale: the normal band, a tick where the warning starts, a dot for now. */
+  function rangeBar(bar, value, band, warn, crit) {
+    clear(bar);
+    const max = Math.max(crit || warn * 1.5, (value || 0) * 1.15, band ? band.high * 1.6 : 0, 1);
+    const pct = v => `${Math.min(100, Math.max(0, 100 * v / max))}%`;
+    if (band) bar.append(h('span', { class: 'kpi-band', style: { left: pct(band.low), width: `calc(${pct(band.high)} - ${pct(band.low)})` } }));
+    bar.append(h('span', { class: 'kpi-warn', style: { left: pct(warn) } }));
+    if (value !== null && value !== undefined) {
+      const lvl = levelFor(value, warn, crit) || 'good';
+      bar.append(h('span', { class: `kpi-dot ${lvl}`, style: { left: pct(value) } }));
+    }
+  }
+
+  function setMetric(key, value, unit, lvl, band, warn, crit, foot) {
+    const m = M[key];
+    m.el.className = `kpi${value === null ? ' na' : ''}${lvl && lvl !== 'good' ? ` lvl-${lvl}` : ''}`;
+    clear(m.v);
+    if (value === null) m.v.append(NA); else m.v.append(value, h('span', { class: 'unit' }, unit));
+    rangeBar(m.bar, value === null ? null : parseFloat(value), band, warn, crit);
+    m.f.textContent = foot;
+  }
+
+  const normal = (band, unit) => (band ? `normal ${ms(band.low)}–${ms(band.high)} ${unit}` : 'normal range after 6 h of data');
+
+  /** Loss per minute of the last five: a minute without probes stays hatched, not "0 %". */
+  function lossBlocks(now) {
+    const blocks = [];
+    for (let k = 4; k >= 0; k--) {
+      const t1 = now - 60 * k, t0 = t1 - 60;
+      const vals = lossRing.filter(([t, v]) => t > t0 && t <= t1 && v !== null && v !== undefined).map(([, v]) => v);
+      blocks.push(vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null);
+    }
+    return blocks;
+  }
 
   function renderTiles(f) {
     const m = f ? f.m : {};
-    const set = (k, val, unit, foot, lvl) => {
-      const t = T[k];
-      t.el.className = `tile${val === null ? ' na' : ''}${lvl && lvl !== 'good' ? ` lvl-${lvl}` : ''}`;
-      clear(t.v);
-      if (val === null) t.v.append(NA); else t.v.append(val, unit ? h('span', { class: 'unit' }, unit) : null);
-      t.f.textContent = foot || '';
-    };
+    const b = base ? base.bands : {};
     const online = f ? f.online : null;
-    clear(T.internet.v);
-    T.internet.el.className = 'tile';
-    T.internet.v.append(h('span', { class: 'state' }, h('span', { class: `dot ${online === true ? 'good' : online === false ? 'critical' : 'muted'}` }),
-      online === true ? 'Online' : online === false ? 'Offline' : NA));
-    T.internet.f.textContent = f ? `As of ${fmtTime(f.ts)}` : '';
-    set('ping', fmtMs(m.rtt_avg), 'ms', m.rtt_min !== null && m.rtt_min !== undefined ? `${fmtMs(m.rtt_min)}–${fmtMs(m.rtt_max)} ms` : '',
-      levelFor(m.rtt_avg, th.ping_warning, th.ping_critical));
-    set('jitter', fmtMs(m.jitter), 'ms', '10 s window', levelFor(m.jitter, th.jitter_warning));
-    const l = f ? f.loss : {};
-    const l10 = l['10s'];
-    set('loss', l10 === null || l10 === undefined ? null : l10.toFixed(l10 === 0 ? 0 : 1), '%',
-      l['60s'] !== null && l['60s'] !== undefined ? `60 s: ${l['60s'].toFixed(1)} %${l['300s'] === null || l['300s'] === undefined ? '' : ` · 5 min: ${l['300s'].toFixed(1)} %`}` : '',
-      levelFor(l10, th.packet_loss_warning, 5));
-    set('gw', fmtMs(m.gw_rtt), 'ms', 'Router latency', levelFor(m.gw_rtt, th.gateway_warning));
+    clear(stateBox).append(h('span', { class: `dot ${online === true ? 'good' : online === false ? 'critical' : 'muted'}` }),
+      online === true ? 'Online' : online === false ? 'Offline' : NA, f ? h('span', { class: 'muted' }, ` · ${fmtTime(f.ts)}`) : null);
+    setMetric('ping', ms(m.rtt_avg), 'ms', levelFor(m.rtt_avg, th.ping_warning, th.ping_critical), b.ping, th.ping_warning, th.ping_critical,
+      `${normal(b.ping, 'ms')} · warning from ${th.ping_warning}`);
+    setMetric('jitter', ms(m.jitter), 'ms', levelFor(m.jitter, th.jitter_warning), b.jitter, th.jitter_warning, undefined,
+      `${normal(b.jitter, 'ms')} · warning from ${th.jitter_warning}`);
+    setMetric('gw', ms(m.gw_rtt), 'ms', levelFor(m.gw_rtt, th.gateway_warning), b.router, th.gateway_warning, undefined,
+      `${normal(b.router, 'ms')} · warning from ${th.gateway_warning}`);
+    // packet loss: the value of the last 10 s, below it one block per minute
+    const l10 = f ? f.loss['10s'] : null;
+    const L5 = f ? f.loss['300s'] : null;
+    const lm = M.loss;
+    const lvl = levelFor(l10, th.packet_loss_warning, 5);
+    lm.el.className = `kpi${l10 === null || l10 === undefined ? ' na' : ''}${lvl && lvl !== 'good' ? ` lvl-${lvl}` : ''}`;
+    clear(lm.v);
+    if (l10 === null || l10 === undefined) lm.v.append(NA);
+    else lm.v.append(l10.toFixed(l10 === 0 ? 0 : 1), h('span', { class: 'unit' }, '%'));
+    clear(lm.bar);
+    lm.bar.className = 'kpi-blocks';
+    for (const v of lossBlocks(f ? f.ts : Date.now() / 1000)) {
+      const bl = v === null ? 'na' : levelFor(v, th.packet_loss_warning, 5) || 'good';
+      lm.bar.append(h('span', { class: `kpi-block ${bl}`, title: v === null ? 'not measured' : `${v.toFixed(1)} %` }));
+    }
+    lm.f.textContent = `last 10 s${L5 === null || L5 === undefined ? '' : ` · 5 min: ${L5.toFixed(1)} %`} · blocks per minute`;
+
+    // line load
     const sticky = stickyTraffic(f);
     const tm = sticky ? { down_bps: sticky.down, up_bps: sticky.up, traffic_src: sticky.src } : m;
-    const src = tm.traffic_src === 'tr064' ? 'FRITZ!Box total (sum)'
-      : tm.traffic_src?.startsWith('capture') ? (sticky ? `Capture ${fmtTime(sticky.ts)}`
-        : `Capture${tm.traffic_src.endsWith('~') ? ' (estimated)' : ''}`) : '';
-    set('down', fmtMbit(tm.down_bps), 'Mbit/s', src);
-    set('up', fmtMbit(tm.up_bps), 'Mbit/s', src);
+    loadSrc.textContent = tm.traffic_src === 'tr064' ? 'FRITZ!Box total'
+      : tm.traffic_src?.startsWith('capture') ? (sticky ? `capture ${fmtTime(sticky.ts)}` : `capture${tm.traffic_src.endsWith('~') ? ' (estimated)' : ''}`) : '';
+    const devs = (f && f.m.traffic_src && f.m.traffic_src.startsWith('capture')) ? f.devices : sticky ? sticky.devices : [];
+    for (const [key, bps, kbit, dk] of [['down', tm.down_bps, base?.line?.down_kbit, 'down_bps'], ['up', tm.up_bps, base?.line?.up_kbit, 'up_bps']]) {
+      const r = L[key];
+      clear(r.v);
+      if (bps === null || bps === undefined) { r.v.append(NA); r.fill.style.width = '0'; r.f.textContent = ''; continue; }
+      r.v.append(h('b', null, fmtMbit(bps)), kbit ? ` / ${Math.round(kbit / 1000)} Mbit/s` : ' Mbit/s');
+      const share = kbit ? Math.min(100, (100 * bps) / (kbit * 1000)) : null;
+      r.track.style.display = share === null ? 'none' : '';
+      r.fill.style.width = `${share || 0}%`;
+      r.fill.className = `load-fill${share >= 90 ? ' critical' : share >= 70 ? ' warning' : ''}`;
+      // who fills it - only from traffic measured per device
+      const top = devs && devs.length ? [...devs].sort((x, y) => y[dk] - x[dk])[0] : null;
+      const topShare = top && bps > 0 ? (100 * top[dk]) / bps : 0;
+      r.f.textContent = share === null ? 'line rate not available'
+        : `${Math.round(share)} % of the line${top && topShare >= 50 && share >= 30 ? ` · mostly ${top.name} (${Math.round(topShare)} %)` : ''}`;
+      r.f.className = `kpi-foot${share >= 70 ? ' warn' : ''}`;
+    }
   }
 
   // Last second WITH traffic data. The router delivers the capture buffered,
@@ -261,6 +341,8 @@ export async function mount(main, { store }) {
     }
     if (kind === 'tick') {
       lastFrame = d;
+      lossRing.push([d.ts, d.m.loss_pct]);
+      while (lossRing.length && lossRing[0][0] < d.ts - 300) lossRing.shift();
       updateSticky(d);
       renderTiles(d); renderTalkers(d); renderOpenEvents(d.open_events || []);
       if (JSON.stringify(d.gaming) !== JSON.stringify(lastGaming)) { lastGaming = d.gaming; renderGaming(d.gaming); }
@@ -286,5 +368,5 @@ export async function mount(main, { store }) {
     }
   });
   clearInterval(timer);
-  timer = setInterval(() => { if (range !== 'live') loadHistory(); }, 30000);
+  timer = setInterval(() => { if (range !== 'live') loadHistory(); loadBase(); }, 30000);
 }
