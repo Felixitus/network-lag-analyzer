@@ -82,6 +82,7 @@ def unseal(overrides: dict, key: bytes) -> tuple[dict, bool]:
     out = copy.deepcopy(overrides)
     box = AESGCM(key)
     plain = False
+    failed = 0
     for section, sec, field in _fields(out):
         v = sec[field]
         if not v.startswith(PREFIX):
@@ -91,7 +92,10 @@ def unseal(overrides: dict, key: bytes) -> tuple[dict, bool]:
             raw = base64.b64decode(v[len(PREFIX):], validate=True)
             sec[field] = box.decrypt(raw[:12], raw[12:], _aad(section, field)).decode("utf-8")
         except (InvalidTag, ValueError, binascii.Error):
-            log.error("Stored %s.%s cannot be decrypted (database restored without its %s?) - "
-                      "please enter it again in the settings", section, field, KEY_FILE)
+            failed += 1
             sec[field] = ""
+    if failed:
+        # a count only: nothing about the stored values belongs in the journal
+        log.error("%d stored password(s) cannot be decrypted (database restored without its %s?) - "
+                  "please enter them again in the settings", failed, KEY_FILE)
     return out, plain
