@@ -295,3 +295,87 @@ def restarts(log: list[dict], start: float, end: float) -> list[dict]:
         if boot is not None:
             prev_boot = boot
     return out
+
+
+# ------------------------------------------------------------------ sparklines, normal range, verdict
+SPARK_MINUTES = 60
+BAND_DAYS = 7
+BAND_MIN_MINUTES = 360          # under 6 h of history the "normal" range would be a guess
+
+
+def sparklines(conn, end: int, gateway: str | None, minutes: int = SPARK_MINUTES) -> dict:
+    """The last hour per minute on a fixed grid. A minute without a stored value stays None:
+    the tile draws a gap there, never a line through time nobody measured."""
+    start = end // 60 * 60 - minutes * 60
+    idx = {start + 60 * i: i for i in range(minutes)}
+    internet, loss, router = [None] * minutes, [None] * minutes, [None] * minutes
+    for ts, rtt, probes, lost in conn.execute(
+            "SELECT ts, rtt_avg, probes, lost FROM measurements WHERE res=60 AND ts>=? AND ts<?",
+            (start, start + minutes * 60)):
+        i = idx.get(ts)
+        if i is None:
+            continue
+        internet[i] = dec(rtt, "rtt_avg") if rtt is not None else None
+        loss[i] = _pct(lost or 0, probes) if probes else None
+    if gateway:
+        for ts, rtt in conn.execute(
+                """SELECT m.ts, m.rtt_avg FROM target_measurements m JOIN targets t ON t.id = m.target_id
+                   WHERE m.res=60 AND t.kind='gateway' AND t.address=? AND m.ts>=? AND m.ts<?""",
+                (gateway, start, start + minutes * 60)):
+            i = idx.get(ts)
+            if i is not None and rtt is not None:
+                router[i] = dec(rtt, "rtt_avg")
+    return {"start": start, "step": 60, "internet": internet, "loss": loss, "router": router}
+
+
+def _band(conn, sql: str, args: tuple, col: str) -> dict | None:
+    vals = sorted(dec(r[0], col) for r in conn.execute(sql, args) if r[0] is not None)
+    if len(vals) < BAND_MIN_MINUTES:
+        return None
+    pick = lambda p: vals[min(len(vals) - 1, int(len(vals) * p))]   # noqa: E731
+    return {"low": pick(0.10), "high": pick(0.90), "minutes": len(vals)}
+
+
+def normal_bands(conn, now: int, gateway: str | None, days: int = BAND_DAYS) -> dict:
+    """What is normal for this line: the middle 80 % of the per-minute values of the last days.
+    Minutes with a total outage are left out - they are the exception, not the normal."""
+    t0 = now - days * 86400
+    base = "FROM measurements WHERE res=60 AND ts>=? AND ts<? AND (probes IS NULL OR lost < probes)"
+    out = {"days": days,
+           "ping": _band(conn, f"SELECT rtt_avg {base}", (t0, now), "rtt_avg"),
+           "jitter": _band(conn, f"SELECT jitter {base}", (t0, now), "jitter"),
+           "router": None}
+    if gateway:
+        out["router"] = _band(conn, """SELECT m.rtt_avg FROM target_measurements m JOIN targets t ON t.id = m.target_id
+                                       WHERE m.res=60 AND t.kind='gateway' AND t.address=? AND m.ts>=? AND m.ts<?""",
+                              (gateway, t0, now), "rtt_avg")
+    return out
+
+
+CORE_LIGHTS = ("internet", "router", "line")
+
+
+def verdict(lights: list[dict], last_incident: dict | None, recent: int, open_incident: dict | None = None) -> dict:
+    """One sentence for the top of the overview: is everything fine, and since when?
+
+    open_incident is the correlator's incident in progress (memory only): its database row already
+    has an end that moves along, so the row alone would read "fine for 40 s" in the middle of it."""
+    by = {l["key"]: l for l in lights}
+    inet = by.get("internet")
+    base = {"last_incident": last_incident, "recent": recent}
+    if inet is None or inet["level"] == "unknown":
+        return {**base, "kind": "unknown", "level": "unknown", "light": "internet",
+                "text": "Not available", "detail": (inet or {}).get("detail") or "No ping measurements yet"}
+    for lvl, kind in (("critical", "problem"), ("warning", "watch")):
+        for key in CORE_LIGHTS:
+            l = by.get(key)
+            if l and l["level"] == lvl:
+                return {**base, "kind": kind, "level": lvl, "light": key, "text": f"{l['label']}: {l['value']}",
+                        "detail": l["detail"]}
+    if open_incident:
+        # the lights may look fine for a second, the incident is not over
+        return {**base, "kind": "watch", "level": "warning", "light": None, "text": "Incident in progress",
+                "detail": f"since {time.strftime('%H:%M:%S', time.localtime(open_incident['ts_start']))}"}
+    since = last_incident["ts_end"] if last_incident else None
+    return {**base, "kind": "fine", "level": "good", "light": None, "since": since,
+            "text": "All fine", "detail": None}

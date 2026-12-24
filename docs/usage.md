@@ -4,8 +4,14 @@ The pages of the web UI and how the analysis reaches its verdict. Back to the [R
 
 ## The pages
 
-**Dashboard:** live tiles (internet, ping, jitter, packet loss, gateway, download,
-upload), the big **"I just had lag"** button, live charts with the time ranges
+**Overview:** one line on top: all fine and for how long, or what is wrong. Below it a tile each
+for internet, router, line and devices - the last hour as a small line, the green band is what is
+normal here (the middle 80 % of the last 7 days' minutes; it appears after 6 hours of data) -,
+the other sources as chips, then the timeline of the last 24 hours or 7 days.
+
+**Dashboard:** connection quality (ping, jitter, packet loss, router - each with the normal range
+and a mark where the warning starts, loss with one block per minute), the line load (download and
+upload against the line's rate, and the device that fills it), the big **"I just had lag"** button, live charts with the time ranges
 LIVE/5 MIN/15 MIN/1 H/6 H/24 H/7 D, top devices, latest incidents, active events.
 Updated via server-sent events, without reloading.
 

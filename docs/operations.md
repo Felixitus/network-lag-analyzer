@@ -29,9 +29,12 @@ Retention hourly according to the configuration.
 
 ### Backup and restore
 
-The database contains the settings (including the FRITZ!Box password), the login account
-(as a hash) and the DNS statistics - keep backups as private as the Pi itself. Pi-hole's
-own data is not part of it (use Pi-hole's Teleporter for that).
+The database contains the settings, the login account (as a hash) and the DNS statistics -
+keep backups as private as the Pi itself. Passwords and tokens entered in the web UI are stored
+encrypted; their key is `/var/lib/network-lag-analyzer/secret.key` and is deliberately not part
+of any backup. Restored on the same Pi, everything works as before; on a new Pi either copy
+`secret.key` along (`-m 0600`, owner `nla`) or enter the FRITZ!Box, Pi-hole and notification
+passwords once more. Pi-hole's own data is not part of it (use Pi-hole's Teleporter for that).
 
 **Automatic:** once a week at 03:00 (Setup → Backups, also "Back up now") the service
 writes a checked copy of the database and of `config.yaml` to

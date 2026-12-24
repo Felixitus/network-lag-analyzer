@@ -111,3 +111,51 @@ def test_overview_api_has_lights_timeline_and_this_start(client):
     assert any(x["kind"] == "service" for x in r["restarts"])
     assert len(client.get("/api/overview?range=7d").json()["timeline"]["starts"]) == 168
     assert client.get("/api/overview?range=1y").status_code == 422
+
+
+def test_the_last_hour_keeps_unmeasured_minutes_as_gaps(db):
+    now = T0 + 3600
+    db.write_sync(lambda c: [minute(c, T0 + 60 * i, rtt=20.0 + i) for i in (0, 1, 2, 50)])
+    s = db.read_sync(lambda c: ov.sparklines(c, now, GW))
+    assert s["start"] == T0 and len(s["internet"]) == 60
+    assert s["internet"][:4] == [20.0, 21.0, 22.0, None] and s["internet"][50] == 70.0
+    assert s["router"][0] == 0.8 and s["router"][3] is None
+    assert s["loss"][0] == 0.0 and s["loss"][3] is None          # not measured is not "0 % loss"
+
+
+def test_the_normal_range_needs_six_hours_and_leaves_outages_out(db):
+    now = T0 + 86400
+    db.write_sync(lambda c: [minute(c, T0 + 60 * i, rtt=20.0) for i in range(300)])
+    assert db.read_sync(lambda c: ov.normal_bands(c, now, GW))["ping"] is None
+    db.write_sync(lambda c: [minute(c, T0 + 60 * i, rtt=10.0 + i % 20) for i in range(300, 700)])
+    db.write_sync(lambda c: [minute(c, T0 + 60 * i, rtt=900.0, lost=60) for i in range(700, 760)])  # total outage
+    b = db.read_sync(lambda c: ov.normal_bands(c, now, GW))
+    assert b["ping"]["minutes"] == 700 and b["ping"]["high"] < 900
+    assert b["router"]["low"] == b["router"]["high"] == 0.8
+
+
+def _l(key, level, value="x", detail="d"):
+    return {"key": key, "label": key.title(), "level": level, "value": value, "detail": detail}
+
+
+def test_the_verdict_names_the_worst_core_light_and_otherwise_since_when_all_is_fine():
+    fine = [_l("internet", "good"), _l("router", "good"), _l("line", "good"), _l("pi", "critical")]
+    last = {"id": 3, "source": "auto", "ts_start": T0, "ts_end": T0 + 120, "title": "t", "cause": "c"}
+    v = ov.verdict(fine, last, 2)
+    assert v["kind"] == "fine" and v["since"] == T0 + 120 and v["recent"] == 2   # the Pi is not a core light
+    v = ov.verdict([_l("internet", "warning"), _l("router", "critical", "No answer"), _l("line", "good")], last, 0)
+    assert v["kind"] == "problem" and v["light"] == "router" and v["text"] == "Router: No answer"
+    assert ov.verdict([_l("internet", "unknown")], None, 0)["kind"] == "unknown"
+    assert ov.verdict(fine, None, 0)["since"] is None
+    # an incident in progress is not "fine", although its row already has a (moving) end
+    v = ov.verdict(fine, last, 1, {"id": 4, "ts_start": T0 + 600})
+    assert v["kind"] == "watch" and v["text"] == "Incident in progress"
+
+
+def test_overview_and_baseline_carry_the_tile_data(client):
+    r = client.get("/api/overview").json()
+    assert r["verdict"]["kind"] in ("fine", "watch", "problem", "unknown")
+    assert len(r["sparks"]["internet"]) == 60 and set(r["bands"]) >= {"ping", "jitter", "router"}
+    b = client.get("/api/baseline").json()
+    assert b["thresholds"]["ping_warning"] > 0 and "bands" in b
+    assert b["line"] is None or b["line"]["down_kbit"] > 0

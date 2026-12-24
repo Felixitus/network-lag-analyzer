@@ -55,6 +55,9 @@ class ServerCfg(BaseModel):
     # once; compare the fingerprint from the log. Only here, not in the web UI: a wrong switch
     # there would lock the browser out.
     https: bool = False
+    # Further names the web UI may be opened by (e.g. a local DNS name from Pi-hole such as
+    # "nla.example"). IP addresses, single-label names and local suffixes are always fine.
+    allowed_hosts: list[str] = Field(default_factory=list, max_length=20)
 
 
 class ProbeCfg(BaseModel):
