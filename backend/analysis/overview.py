@@ -274,11 +274,51 @@ def pi_cells(conn, starts: list[int], bucket: int) -> list[dict | None]:
 
 
 # ------------------------------------------------------------------ restarts
-def record_start(log: list[dict], now: float, boot: float | None) -> list[dict]:
+CLEAN_STOP_KEY = "last_clean_stop"
+
+
+def record_start(log: list[dict], now: float, boot: float | None, unclean: bool = False) -> list[dict]:
     """Appends this service start; a boot time newer than the previous start means the Pi rebooted."""
     log = list(log or [])
-    log.append({"ts": now, "boot": boot})
+    log.append({"ts": now, "boot": boot, **({"unclean": True} if unclean else {})})
     return log[-RESTART_LOG_MAX:]
+
+
+def unclean_stop(log: list[dict], clean_stop: float | None, now: float, boot: float | None,
+                 last_measured: float | None) -> dict | None:
+    """Did the run before this one end without the service stopping itself?
+
+    The service writes its stop time when it shuts down; a previous start after that time means it
+    never got there: a power cut, a hang that needed one, a crash, the out-of-memory killer. None when
+    it stopped properly - or when that cannot be told (first start, or a version that did not record
+    its stops yet: 0 is the marker for "recording from now on")."""
+    if clean_stop is None or not log:
+        return None
+    prev = log[-1]["ts"]
+    if clean_stop >= prev:
+        return None
+    rebooted = boot is not None and prev < boot <= now
+    return {"last_seen": last_measured if last_measured and last_measured >= prev else None,
+            "rebooted": rebooted, "boot": boot if rebooted else None, "start": now}
+
+
+def unclean_message(u: dict) -> tuple[str, str]:
+    """Title and text of the message about an unclean stop."""
+    def at(ts):
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
+    seen = f"Last measurement {at(u['last_seen'])}, " if u.get("last_seen") else ""
+    gap = f" Nothing was measured for {_gap(u['start'] - u['last_seen'])}." if u.get("last_seen") else ""
+    if u["rebooted"]:
+        return ("The Pi restarted without shutting down",
+                f"{seen}running again since {at(u['boot'])}. A power cut, or a hang that needed one.{gap}")
+    return ("The service stopped unexpectedly",
+            f"{seen}restarted {at(u['start'])}: a crash or the out-of-memory killer "
+            f"(journalctl -u network-lag-analyzer).{gap}")
+
+
+def _gap(s: float) -> str:
+    s = int(s)
+    return f"{s // 60} min" if s < 7200 else f"{s // 3600} h {(s % 3600) // 60} min"
 
 
 def restarts(log: list[dict], start: float, end: float) -> list[dict]:
@@ -289,9 +329,11 @@ def restarts(log: list[dict], start: float, end: float) -> list[dict]:
         boot = e.get("boot")
         rebooted = boot is not None and boot <= e["ts"] and (prev_boot is None or boot - prev_boot > 60)
         if rebooted and start <= boot < end:
-            out.append({"ts": boot, "kind": "boot", "label": "Pi started"})
+            out.append({"ts": boot, "kind": "boot",
+                        "label": "Pi started after a power cut or hang" if e.get("unclean") else "Pi started"})
         if start <= e["ts"] < end:
-            out.append({"ts": e["ts"], "kind": "service", "label": "Service started"})
+            out.append({"ts": e["ts"], "kind": "service", "label": "Service restarted after a crash"
+                        if e.get("unclean") and not rebooted else "Service started"})
         if boot is not None:
             prev_boot = boot
     return out

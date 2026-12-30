@@ -14,7 +14,7 @@ from typing import Any
 
 from . import __version__
 from .analysis import backfill, bufferbloat, daily, impact, line, overview, path, pi_health, presence, weekly
-from .analysis.alerts import Alerts, Message
+from .analysis.alerts import Alerts, Message, Outbox, delivered
 from .analysis.categories import Classifier
 from .analysis.correlation import Correlator, Incident, analyze_user_report, dismiss_reason
 from .analysis.dns_ingest import DnsIngestor, delete_unused_domains, fold_completed_days, local_day, minutes_key
@@ -72,7 +72,7 @@ class Broadcaster:
 INTERRUPTED_TITLE = "Incident (interrupted by a restart)"
 # Which page a notification links to, by the first part of its key.
 PAGE_OF_ALERT = {"router_loss": "#/line", "internet_down": "#/line", "line": "#/line", "fritz": "#/line",
-                 "pihole_down": "#/dns", "pi_health": "#/pi", "device": "#/devices/presence", "weekly": "#/"}
+                 "pihole_down": "#/dns", "pi_health": "#/pi", "pi_link": "#/pi", "pi_restart": "#/pi", "device": "#/devices/presence", "weekly": "#/"}
 
 
 def close_orphaned_incidents(c) -> int:
@@ -111,6 +111,8 @@ class Core:
         self._skey: bytes | None = None            # dev mode: the simulated line also answers the detail view
         self.pi_health: dict = {}
         self.alerts = Alerts()
+        self.outbox = Outbox()
+        self._unclean: dict | None = None     # how the previous run ended, sent once
         self.update_info: dict | None = None
         self.notify_log: deque = deque(maxlen=50)
         self._notified_devices: set[str] = set()
@@ -238,6 +240,8 @@ class Core:
             t.cancel()
         await self._stop_collectors()
         self._persist_devices()
+        stopped = time.time()
+        await self.db.write(lambda c: repo.set_setting(c, overview.CLEAN_STOP_KEY, stopped))
         await self.db.flush()
         self.db.close()
 
@@ -342,7 +346,15 @@ class Core:
         except Exception:  # noqa: BLE001 - no boot time is no reason not to start
             boot = None
         log_ = repo.get_setting(c, overview.RESTART_LOG_KEY, [])
-        repo.set_setting(c, overview.RESTART_LOG_KEY, overview.record_start(log_, self.started_at, boot))
+        clean = repo.get_setting(c, overview.CLEAN_STOP_KEY, None)
+        last = c.execute("SELECT MAX(ts) FROM measurements WHERE res=1").fetchone()[0]
+        self._unclean = overview.unclean_stop(log_, clean, self.started_at, boot, last)
+        if clean is None:
+            repo.set_setting(c, overview.CLEAN_STOP_KEY, 0)     # from now on every stop is recorded
+        if self._unclean:
+            log.warning("The previous run ended without stopping: %s", overview.unclean_message(self._unclean)[1])
+        repo.set_setting(c, overview.RESTART_LOG_KEY,
+                         overview.record_start(log_, self.started_at, boot, unclean=self._unclean is not None))
 
     @property
     def login_required(self) -> bool:
@@ -807,15 +819,28 @@ class Core:
         self.alerts.cooldown_s = n.cooldown_minutes * 60
         msgs: list[Message] = []
         a = self.alerts
+        th = self.hub.target_health()
+        gw = next((t for t in th if t["kind"] == "gateway" and t["address"] == self.gateway), None)
+        lan = next((t for t in th if t["kind"] == "lan"), None)
+        loss = gw["loss_pct"] if gw and gw["probes"] else None
+        link_v = self.link_verdict() or {}
         if n.router_loss:
-            gw = next((t for t in self.hub.target_health() if t["kind"] == "gateway" and t["address"] == self.gateway), None)
-            loss = gw["loss_pct"] if gw and gw["probes"] else None
-            verdict = (self.link_verdict() or {}).get("text") or ""
             msgs += a.condition("router_loss", now, loss is not None and loss >= n.router_loss_pct,
-                                "Packet loss to the router", f"{loss or 0:.1f} % in the last 2 minutes. {verdict}".strip(), 0)
+                                "Packet loss to the router",
+                                f"{loss or 0:.1f} % in the last 2 minutes. {link_v.get('text') or ''}".strip(), 0)
+        if n.pi_link:
+            msgs += a.condition("pi_link", now, link_v.get("where") == "pi_link",
+                                "The Pi's own network connection loses packets",
+                                pi_health.pi_link_alert(gw, lan, self.pi_health.get("eee")), 120)
         if n.internet_down:
+            cut_off = loss is not None and loss >= 90
             msgs += a.condition("internet_down", now, self.hub.internet_online() is False, "Internet down",
-                                "No internet target answers pings.", n.internet_down_seconds)
+                                "The router does not answer either: the Pi itself is cut off from the network."
+                                if cut_off else "No internet target answers pings.", n.internet_down_seconds)
+        if n.pi_health and self._unclean:
+            title, text = overview.unclean_message(self._unclean)
+            msgs.append(Message("pi_restart", title, text, "default", "event"))
+            self._unclean = None
         if n.pihole_down:
             light = overview.dns_light(self)
             down = light["level"] == "critical" or self.pi_health.get("pihole_active") is False
@@ -849,8 +874,7 @@ class Core:
             if self._notified_devices - known:
                 done = sorted(known | self._notified_devices)[-500:]
                 await self.db.write(lambda c: repo.set_setting(c, "notified_devices", done))
-        for m in msgs:
-            await self._send(m)
+        await self._deliver(now, msgs)
         if n.weekly_report:
             last = await self.db.read(lambda c: repo.get_setting(c, "weekly_report_last", None))
             if weekly.due(now, last, n.weekly_day, n.weekly_hour):
@@ -885,6 +909,24 @@ class Core:
     async def send_weekly_report(self, now: float) -> dict:
         r = await self.weekly_report(now)
         return await self._send(Message(f"weekly:{r['end']}", r["title"], r["text"], "low", "report"))
+
+    async def _deliver(self, now: float, msgs: list[Message]) -> None:
+        """Late messages first, in their order, then the new ones. After the first message no channel
+        takes, the rest of the round is kept without trying: the network is gone, and every attempt
+        would wait for its timeout."""
+        offline = False
+        for ts, m in self.outbox.take(now):
+            if not offline:
+                late = Message(m.key, m.title, f"Sent late - from {time.strftime('%H:%M', time.localtime(ts))}. {m.body}",
+                               m.priority, m.kind)
+                offline = not delivered(await self._send(late))
+            if offline:
+                self.outbox.keep(ts, m)
+        for m in msgs:
+            if not offline:
+                offline = not delivered(await self._send(m))
+            if offline:
+                self.outbox.keep(now, m)
 
     async def _send(self, m: Message) -> dict:
         from .collectors import notify as nt

@@ -6,6 +6,15 @@ versions follow [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Alarms about the Pi's own network.** A message when the router and the LAN reference lose
+  packets at the same time - the Pi's cable, port or switch -, "Internet down" says when the Pi
+  itself is cut off, and after a power cut, a hang or a crash the next start reports it with the
+  last measurement before it. The restart log on the overview tells these starts apart.
+- **Messages sent late instead of lost.** What no channel could take is kept for a day and sent
+  once the network is back, marked as late.
+- **Energy Efficient Ethernet on the Pi page.** Whether the port's energy saving is on; with
+  receive errors or link drops the Pi page names it. On a Pi 4 behind a mesh access point it made
+  the port lose packets and finally fall off the network (Operations → Troubleshooting).
 - **Interactive charts.** Drag across a chart to zoom in, and the other charts of the page follow;
   double-click or "Reset zoom" goes back, and live updates no longer throw a zoomed view out.
   Clicking an entry in the legend hides that line and rescales the chart. The tooltip, and the bar

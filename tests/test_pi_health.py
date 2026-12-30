@@ -153,3 +153,78 @@ def test_load_guard_survives_a_system_without_load_average(monkeypatch):
         raise RuntimeError("PdhAddEnglishCounterW failed")
     monkeypatch.setattr(psutil, "getloadavg", broken, raising=False)
     assert LoadGuard(LoadGuardCfg()).sample()["load1"] is None
+
+
+EEE_ON = """EEE settings for eth0:
+	EEE status: enabled - active
+	Tx LPI: 34 (us)
+"""
+
+
+def test_energy_efficient_ethernet_is_read_from_ethtool():
+    assert ph.parse_eee(EEE_ON) == "active"
+    assert ph.parse_eee("EEE settings for eth0:\n\tEEE status: enabled - inactive\n") == "on"
+    assert ph.parse_eee("EEE settings for eth0:\n\tEEE status: disabled\n") == "off"
+    assert ph.parse_eee("EEE settings for eth0:\n\tEEE status: not supported\n") == "unsupported"
+    assert ph.parse_eee("netlink error: Operation not permitted") is None
+    assert ph.eee("wlan0") is None and ph.eee(None) is None          # only cable ports
+
+
+def test_energy_saving_is_named_only_when_the_port_shows_errors():
+    h = {"eee": "active", "link": {"iface": "eth0", "carrier": 1, "speed_mbit": 1000}}
+    assert ph.EEE_HINT not in ph.assess(h, {})[1]
+    assert ph.EEE_HINT in ph.assess(h, {"rx_errors": 4})[1]
+    assert ph.EEE_HINT not in ph.assess({**h, "eee": "off"}, {"rx_errors": 4})[1]
+
+
+def test_the_link_alarm_names_both_losses_and_the_energy_saving_only_when_it_is_on():
+    gw, lan = {"loss_pct": 12.4, "probes": 240}, {"loss_pct": 15.0, "probes": 240}
+    text = ph.pi_link_alert(gw, lan, "active")
+    assert text.startswith("Router 12 % and LAN reference 15 %") and "Energy Efficient Ethernet" in text
+    assert "Energy Efficient Ethernet" not in ph.pi_link_alert(gw, lan, "off")
+
+
+def test_a_run_that_never_stopped_is_told_apart_from_a_proper_stop():
+    log = [{"ts": 1000.0, "boot": 900.0}]
+    # stopped properly after its start
+    assert ov.unclean_stop(log, 5000.0, 9000.0, 8900.0, 4990.0) is None
+    # a version that did not record stops yet: cannot tell, no alarm
+    assert ov.unclean_stop(log, None, 9000.0, 8900.0, 4990.0) is None
+    # power cut: the Pi booted again, the last measurement is the last sign of life
+    u = ov.unclean_stop(log, 0, 9000.0, 8900.0, 4990.0)
+    assert u == {"last_seen": 4990.0, "rebooted": True, "boot": 8900.0, "start": 9000.0}
+    title, text = ov.unclean_message(u)
+    assert title == "The Pi restarted without shutting down" and "Nothing was measured for 66 min" in text
+    # the service alone died (crash, out of memory): same boot
+    u = ov.unclean_stop(log, 0, 9000.0, 900.0, 4990.0)
+    assert not u["rebooted"] and ov.unclean_message(u)[0] == "The service stopped unexpectedly"
+    # a measurement older than the previous start is not this run's last sign of life
+    assert ov.unclean_stop(log, 0, 9000.0, 8900.0, 500.0)["last_seen"] is None
+
+
+def test_the_restart_log_says_when_a_start_followed_a_power_cut():
+    log = ov.record_start([{"ts": 1000.0, "boot": 900.0}], 9000.0, 8900.0, unclean=True)
+    labels = [r["label"] for r in ov.restarts(log, 0, 10_000)]
+    assert labels == ["Pi started", "Service started", "Pi started after a power cut or hang", "Service started"]
+
+
+def test_the_service_records_its_stop_and_the_next_start_trusts_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("NLA_DEV_MODE", "1")
+    monkeypatch.setenv("NLA_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("NLA_CONFIG", str(tmp_path / "missing.yaml"))
+    from backend.api import create_app
+    from backend.core import Core
+
+    def run():
+        core = Core()
+        with TestClient(create_app(core)):
+            pass
+        return core
+    run()                                                   # first start: nothing to judge
+    assert run()._unclean is None                           # the run before stopped properly
+    db = Database(str(tmp_path / "nla.sqlite3"))
+    db.init_sync()
+    db.write_sync(lambda c: repo.set_setting(c, ov.CLEAN_STOP_KEY, 1.0))   # as if it never got to stop
+    db.close()
+    u = run()._unclean
+    assert u is not None and u["rebooted"] is False

@@ -56,6 +56,34 @@ class Alerts:
         return [k for k, s in self.states.items() if s.active]
 
 
+def delivered(result: dict) -> bool:
+    """At least one channel took the message. No channel configured counts as delivered: there is
+    nothing to send again."""
+    return not result or any(err is None for err in result.values())
+
+
+@dataclass
+class Outbox:
+    """Messages no channel could take. The usual reason is the Pi's own network: on 2026-12-24 its link
+    lost packets for half an hour and then dropped, and every alert about it went nowhere. They are
+    kept for a day and sent once the network is back, marked as late. Repeats are not kept - the
+    alert and its all-clear tell the story."""
+    max_items: int = 20
+    max_age_s: float = 86400
+    items: list[tuple[float, Message]] = field(default_factory=list)
+
+    def keep(self, ts: float, m: Message) -> None:
+        if m.kind == "repeat":
+            return
+        self.items.append((ts, m))
+        del self.items[:-self.max_items]
+
+    def take(self, now: float) -> list[tuple[float, Message]]:
+        out = [(ts, m) for ts, m in self.items if now - ts <= self.max_age_s]
+        self.items = []
+        return out
+
+
 def _dur(s: float) -> str:
     s = int(s)
     if s < 120:

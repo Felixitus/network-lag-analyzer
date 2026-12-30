@@ -7,6 +7,7 @@ dev mode that is most of the Pi-specific values, which is the honest answer ther
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -55,6 +56,40 @@ def link(iface: str | None, sys_root: Path = SYS) -> dict | None:
             "duplex": _read(base / "duplex"), "carrier_changes": _int(base / "carrier_changes"),
             "rx_errors": _int(st / "rx_errors"), "tx_errors": _int(st / "tx_errors"),
             "rx_crc_errors": _int(st / "rx_crc_errors")}
+
+
+ETHTOOL = ("/usr/sbin/ethtool", "/sbin/ethtool")
+
+
+def parse_eee(text: str | None) -> str | None:
+    """`ethtool --show-eee` → active (on and in use), on (on, the link partner does not take part),
+    off, unsupported. None when the output says nothing about it."""
+    m = re.search(r"EEE status:\s*([^\n]+)", text or "")
+    if not m:
+        return None
+    s = m.group(1).strip().lower()
+    if s.startswith("not supported"):
+        return "unsupported"
+    if s.startswith("disabled"):
+        return "off"
+    if s.startswith("enabled"):
+        return "on" if "inactive" in s else "active" if "active" in s else "on"
+    return None
+
+
+def eee(iface: str | None, run=subprocess.run) -> str | None:
+    """Energy Efficient Ethernet on a cable port. With it on, a Pi 4 behind a mesh access point lost up to
+    35 % of its packets and finally fell off the network until a power cut; off, it ran clean for days.
+    Reading it needs no root (ethtool asks over netlink)."""
+    if not iface or not iface.startswith(("eth", "en")):
+        return None
+    exe = next((p for p in ETHTOOL if os.path.exists(p)), None)
+    if exe is None:
+        return None
+    try:
+        return parse_eee(run([exe, "--show-eee", iface], capture_output=True, text=True, timeout=3).stdout)
+    except (OSError, subprocess.SubprocessError):
+        return None
 
 
 def sd_written_bytes(sys_root: Path = SYS) -> int | None:
@@ -120,7 +155,7 @@ def read(data_dir: str, iface: str | None, loadguard_last: dict | None, pihole_s
         "swap_used_mb": swap,
         "load1": s.get("load1"), "cpu_count": s.get("cpu_count") or os.cpu_count(),
         "disk_free_mb": disk["free_mb"], "disk_total_mb": disk["total_mb"],
-        "boot_ts": boot, "link": link(iface), "sd_written_bytes": sd_written_bytes(),
+        "boot_ts": boot, "link": link(iface), "eee": eee(iface), "sd_written_bytes": sd_written_bytes(),
         "pihole_active": service_active(pihole_service) if pihole_service else None,
         "memory_limit": memory_limit(),
     }
@@ -184,8 +219,23 @@ def assess(h: dict, recent: dict | None = None) -> tuple[str, list[str]]:
         add("warning", f"Network link dropped {r['carrier_changes']}× in the last hour - cable, port or switch")
     if r.get("rx_errors"):
         add("warning", f"{r['rx_errors']} receive errors on the Pi's port in the last hour - cable or port")
+    if h.get("eee") == "active" and (r.get("rx_errors") or r.get("carrier_changes")):
+        add("warning", EEE_HINT)
     order = ("good", "warning", "critical")
     return (max(levels, key=order.index) if levels else "good"), notes
+
+
+EEE_HINT = ("Energy Efficient Ethernet is on: on a Pi 4 it can make the port lose packets. Test with "
+            "sudo ethtool --set-eee eth0 eee off (see Operations → Troubleshooting)")
+
+
+def pi_link_alert(gateway: dict | None, lan: dict | None, eee_state: str | None) -> str:
+    """The text of the alarm for losses on the Pi's own link: both measured losses, then the hint."""
+    def pct(t):
+        return f"{(t or {}).get('loss_pct') or 0:.0f} %"
+    text = (f"Router {pct(gateway)} and LAN reference {pct(lan)} lose packets at the same time: "
+            "the Pi's own cable, port or switch. Its alerts may arrive late.")
+    return f"{text} {EEE_HINT}." if eee_state == "active" else text
 
 
 def link_verdict(gateway: dict | None, lan: dict | None, warn_pct: float) -> dict | None:
