@@ -185,25 +185,39 @@ def test_the_link_alarm_names_both_losses_and_the_energy_saving_only_when_it_is_
 
 
 def test_a_run_that_never_stopped_is_told_apart_from_a_proper_stop():
-    log = [{"ts": 1000.0, "boot": 900.0}]
+    log = [{"ts": 1000.0, "boot": 900.0, "boot_id": "a"}]
     # stopped properly after its start
-    assert ov.unclean_stop(log, 5000.0, 9000.0, 8900.0, 4990.0) is None
+    assert ov.unclean_stop(log, 5000.0, 9000.0, 8900.0, 4990.0, "b") is None
     # a version that did not record stops yet: cannot tell, no alarm
-    assert ov.unclean_stop(log, None, 9000.0, 8900.0, 4990.0) is None
-    # power cut: the Pi booted again, the last measurement is the last sign of life
-    u = ov.unclean_stop(log, 0, 9000.0, 8900.0, 4990.0)
-    assert u == {"last_seen": 4990.0, "rebooted": True, "boot": 8900.0, "start": 9000.0}
-    title, text = ov.unclean_message(u)
-    assert title == "The Pi restarted without shutting down" and "Nothing was measured for 66 min" in text
+    assert ov.unclean_stop(log, None, 9000.0, 8900.0, 4990.0, "b") is None
+    # power cut: another boot; the last measurement is the last sign of life
+    u = ov.unclean_stop(log, 0, 9000.0, 8900.0, 4990.0, "b")
+    assert u == {"last_seen": 4990.0, "rebooted": True}
+    title, text = ov.unclean_message(u, 8900.0, 9000.0)
+    assert title == "The Pi restarted without shutting down" and "Nothing was measured for 65 min" in text
     # the service alone died (crash, out of memory): same boot
-    u = ov.unclean_stop(log, 0, 9000.0, 900.0, 4990.0)
-    assert not u["rebooted"] and ov.unclean_message(u)[0] == "The service stopped unexpectedly"
+    u = ov.unclean_stop(log, 0, 9000.0, 900.0, 4990.0, "a")
+    assert not u["rebooted"] and ov.unclean_message(u, 900.0, 9000.0)[0] == "The service stopped unexpectedly"
     # a measurement older than the previous start is not this run's last sign of life
-    assert ov.unclean_stop(log, 0, 9000.0, 8900.0, 500.0)["last_seen"] is None
+    assert ov.unclean_stop(log, 0, 9000.0, 8900.0, 500.0, "b")["last_seen"] is None
+
+
+def test_a_power_cut_is_a_reboot_even_when_the_clock_came_back_too_early():
+    # No battery clock: after the power cut the Pi started from the last saved time, before the
+    # previous run's start (seen on 2026-12-24). The boot id tells the reboot, the clock cannot.
+    log = [{"ts": 10_000.0, "boot": 9000.0, "boot_id": "a"}]
+    u = ov.unclean_stop(log, 0, 9_500.0, 9_400.0, 10_200.0, "b")
+    assert u["rebooted"] is True
+    # read when the message goes out, after NTP: right times; a negative gap is not printed
+    assert "Nothing was measured" not in ov.unclean_message(u, 10_100.0, 10_150.0)[1]
+    assert "Nothing was measured for 13 min" in ov.unclean_message(u, 11_000.0, 11_050.0)[1]
+    # without a boot id (older log entry) the boot time decides, as before
+    assert ov.unclean_stop([{"ts": 10_000.0, "boot": 9000.0}], 0, 12_000.0, 11_000.0, None, "b")["rebooted"]
 
 
 def test_the_restart_log_says_when_a_start_followed_a_power_cut():
-    log = ov.record_start([{"ts": 1000.0, "boot": 900.0}], 9000.0, 8900.0, unclean=True)
+    log = ov.record_start([{"ts": 1000.0, "boot": 900.0}], 9000.0, 8900.0, unclean=True, boot_id="b")
+    assert log[-1] == {"ts": 9000.0, "boot": 8900.0, "boot_id": "b", "unclean": True}
     labels = [r["label"] for r in ov.restarts(log, 0, 10_000)]
     assert labels == ["Pi started", "Service started", "Pi started after a power cut or hang", "Service started"]
 

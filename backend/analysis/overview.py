@@ -277,15 +277,28 @@ def pi_cells(conn, starts: list[int], bucket: int) -> list[dict | None]:
 CLEAN_STOP_KEY = "last_clean_stop"
 
 
-def record_start(log: list[dict], now: float, boot: float | None, unclean: bool = False) -> list[dict]:
+def record_start(log: list[dict], now: float, boot: float | None, unclean: bool = False,
+                 boot_id: str | None = None) -> list[dict]:
     """Appends this service start; a boot time newer than the previous start means the Pi rebooted."""
     log = list(log or [])
-    log.append({"ts": now, "boot": boot, **({"unclean": True} if unclean else {})})
+    log.append({"ts": now, "boot": boot, **({"boot_id": boot_id} if boot_id else {}),
+                **({"unclean": True} if unclean else {})})
     return log[-RESTART_LOG_MAX:]
 
 
+def boot_id(path: str = "/proc/sys/kernel/random/boot_id") -> str | None:
+    """The kernel's id of this boot. Unlike the boot time it does not depend on the clock, which on a Pi
+    without a battery clock starts from the last saved time after a power cut - often before the
+    previous run's last start, so comparing times says "no reboot" where there was one."""
+    try:
+        with open(path, encoding="ascii") as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
 def unclean_stop(log: list[dict], clean_stop: float | None, now: float, boot: float | None,
-                 last_measured: float | None) -> dict | None:
+                 last_measured: float | None, this_boot: str | None = None) -> dict | None:
     """Did the run before this one end without the service stopping itself?
 
     The service writes its stop time when it shuts down; a previous start after that time means it
@@ -297,23 +310,32 @@ def unclean_stop(log: list[dict], clean_stop: float | None, now: float, boot: fl
     prev = log[-1]["ts"]
     if clean_stop >= prev:
         return None
-    rebooted = boot is not None and prev < boot <= now
-    return {"last_seen": last_measured if last_measured and last_measured >= prev else None,
-            "rebooted": rebooted, "boot": boot if rebooted else None, "start": now}
+    before = log[-1].get("boot_id")
+    if before and this_boot:
+        rebooted = before != this_boot
+    else:
+        rebooted = boot is not None and prev < boot <= now
+    return {"last_seen": last_measured if last_measured and last_measured >= prev else None, "rebooted": rebooted}
 
 
-def unclean_message(u: dict) -> tuple[str, str]:
-    """Title and text of the message about an unclean stop."""
+def unclean_message(u: dict, boot: float | None, start: float) -> tuple[str, str]:
+    """Title and text of the message about an unclean stop. `boot` and `start` are read when the message
+    goes out, not at the start: by then NTP has set the clock, and the times stored at the start may
+    still be the battery-less Pi's stale ones. A gap that comes out negative says only that the clock
+    was off, so it is left out."""
     def at(ts):
         return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
     seen = f"Last measurement {at(u['last_seen'])}, " if u.get("last_seen") else ""
-    gap = f" Nothing was measured for {_gap(u['start'] - u['last_seen'])}." if u.get("last_seen") else ""
+    back = boot if u["rebooted"] and boot is not None else start
+    gap = back - u["last_seen"] if u.get("last_seen") else None
+    gap_txt = f" Nothing was measured for {_gap(gap)}." if gap is not None and gap > 0 else ""
     if u["rebooted"]:
+        since = f"running again since {at(boot)}" if boot is not None else "running again"
         return ("The Pi restarted without shutting down",
-                f"{seen}running again since {at(u['boot'])}. A power cut, or a hang that needed one.{gap}")
+                f"{seen}{since}. A power cut, or a hang that needed one.{gap_txt}")
     return ("The service stopped unexpectedly",
-            f"{seen}restarted {at(u['start'])}: a crash or the out-of-memory killer "
-            f"(journalctl -u network-lag-analyzer).{gap}")
+            f"{seen}restarted {at(start)}: a crash or the out-of-memory killer "
+            f"(journalctl -u network-lag-analyzer).{gap_txt}")
 
 
 def _gap(s: float) -> str:

@@ -75,6 +75,15 @@ PAGE_OF_ALERT = {"router_loss": "#/line", "internet_down": "#/line", "line": "#/
                  "pihole_down": "#/dns", "pi_health": "#/pi", "pi_link": "#/pi", "pi_restart": "#/pi", "device": "#/devices/presence", "weekly": "#/"}
 
 
+def _boot_time() -> float | None:
+    """The kernel's boot time as the clock reads it now (it follows clock corrections)."""
+    try:
+        import psutil
+        return psutil.boot_time()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def close_orphaned_incidents(c) -> int:
     """Incidents still open in the database when the service starts.
 
@@ -99,6 +108,7 @@ class Core:
         self.broadcaster = Broadcaster()
         self.loadguard = LoadGuard(self.cfg.load_guard)
         self.started_at = time.time()
+        self._mono_start = time.monotonic()     # the wall clock may still be corrected after this
         self.tasks: list[asyncio.Task] = []
         self.prober: IcmpProber | None = None
         self.scheduler: ProbeScheduler | None = None
@@ -348,13 +358,15 @@ class Core:
         log_ = repo.get_setting(c, overview.RESTART_LOG_KEY, [])
         clean = repo.get_setting(c, overview.CLEAN_STOP_KEY, None)
         last = c.execute("SELECT MAX(ts) FROM measurements WHERE res=1").fetchone()[0]
-        self._unclean = overview.unclean_stop(log_, clean, self.started_at, boot, last)
+        bid = overview.boot_id()
+        self._unclean = overview.unclean_stop(log_, clean, self.started_at, boot, last, bid)
         if clean is None:
             repo.set_setting(c, overview.CLEAN_STOP_KEY, 0)     # from now on every stop is recorded
         if self._unclean:
-            log.warning("The previous run ended without stopping: %s", overview.unclean_message(self._unclean)[1])
-        repo.set_setting(c, overview.RESTART_LOG_KEY,
-                         overview.record_start(log_, self.started_at, boot, unclean=self._unclean is not None))
+            log.warning("The previous run ended without stopping (%s)",
+                        "the Pi rebooted" if self._unclean["rebooted"] else "same boot")
+        repo.set_setting(c, overview.RESTART_LOG_KEY, overview.record_start(
+            log_, self.started_at, boot, unclean=self._unclean is not None, boot_id=bid))
 
     @property
     def login_required(self) -> bool:
@@ -833,12 +845,13 @@ class Core:
                                 "The Pi's own network connection loses packets",
                                 pi_health.pi_link_alert(gw, lan, self.pi_health.get("eee")), 120)
         if n.internet_down:
-            cut_off = loss is not None and loss >= 90
+            # the router's window is 2 min: a minute into a dead link it shows about half lost
+            cut_off = loss is not None and loss >= 50
             msgs += a.condition("internet_down", now, self.hub.internet_online() is False, "Internet down",
                                 "The router does not answer either: the Pi itself is cut off from the network."
                                 if cut_off else "No internet target answers pings.", n.internet_down_seconds)
         if n.pi_health and self._unclean:
-            title, text = overview.unclean_message(self._unclean)
+            title, text = overview.unclean_message(self._unclean, _boot_time(), now - (time.monotonic() - self._mono_start))
             msgs.append(Message("pi_restart", title, text, "default", "event"))
             self._unclean = None
         if n.pihole_down:
@@ -917,7 +930,8 @@ class Core:
         offline = False
         for ts, m in self.outbox.take(now):
             if not offline:
-                late = Message(m.key, m.title, f"Sent late - from {time.strftime('%H:%M', time.localtime(ts))}. {m.body}",
+                fmt = "%H:%M" if time.localtime(ts)[:3] == time.localtime(now)[:3] else "%Y-%m-%d %H:%M"
+                late = Message(m.key, m.title, f"Sent late - from {time.strftime(fmt, time.localtime(ts))}. {m.body}",
                                m.priority, m.kind)
                 offline = not delivered(await self._send(late))
             if offline:
