@@ -12,7 +12,7 @@ Language: **English** - UI, comments, commit messages, log messages, tests, docs
 ## Commands
 
 ```bash
-python3 -m pytest tests -q                    # all tests (currently 567, must be green)
+python3 -m pytest tests -q                    # all tests (currently 568, must be green)
 node --test tests/frontend/*.test.mjs         # web UI helpers (needs frontend/package.json, see CI)
 NLA_DEV_MODE=1 NLA_DATA_DIR=/tmp/nla NLA_CONFIG=/nonexistent.yaml \
   NLA_PORT=8088 python3 -m backend.main       # dev mode with simulated data
@@ -108,7 +108,8 @@ backend/
   util/tls_cert.py        the self-signed certificate of the optional HTTPS, made once on the Pi
   util/secretbox.py       passwords from the web UI stored encrypted; the key (secret.key) never goes into a backup
   util/tabular.py         CSV + XLSX writer without dependencies, formula-injection safe
-frontend/                 vanilla ES modules, uPlot vendored, no build step (pages/dns.js: DNS usage,
+frontend/                 vanilla ES modules (shortcuts.js: keyboard shortcuts; manifest.webmanifest + icons/:
+                          home-screen app, icons rendered from the favicon's drawing), uPlot vendored, no build step (pages/dns.js: DNS usage,
                           dns_domain.js domain details, overview.js start page, line.js, pi.js,
                           presence.js on the devices page)
 ```

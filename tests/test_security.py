@@ -319,3 +319,21 @@ def test_a_password_from_the_web_ui_is_stored_encrypted_and_read_back_on_start(c
     over = asyncio.run_coroutine_threadsafe(core._read_overrides(), core.loop).result(10)
     assert over["pihole"]["api_password"] == "pihole-app-pw"
     assert core.cfg.pihole.api_password == "pihole-app-pw"
+
+
+
+def test_the_home_screen_files_are_served_without_a_login(client):
+    # The phone fetches the manifest and the icons before anybody signs in; they hold no data.
+    jar = dict(client.cookies)
+    client.cookies.clear()
+    try:
+        m = client.get("/manifest.webmanifest")
+        assert m.status_code == 200 and m.json()["display"] == "standalone"
+        assert m.headers["content-type"].startswith("application/manifest+json")
+        for icon in m.json()["icons"]:
+            r = client.get("/" + icon["src"])
+            assert r.status_code == 200 and r.content[:8] == b"\x89PNG\r\n\x1a\n"
+        assert client.get("/icons/apple-touch-icon.png").status_code == 200
+        assert client.get("/api/status").status_code == 401        # the data still needs the login
+    finally:
+        client.cookies.update(jar)

@@ -6,6 +6,12 @@ versions follow [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **An app on the phone's home screen.** "Add to Home Screen" (iPhone: Safari's share menu,
+  Android: Chrome's menu) gives the web UI its own icon and opens it full screen, with a back
+  button in the top bar and room for the notch. Nothing is stored for offline use: what it
+  shows is always measured now.
+- **Keyboard shortcuts.** `L` reports "I just had lag" from any page, `g` and a letter opens a
+  page (`g o` overview, `g l` live, `g i` incidents, ...), `?` lists them all.
 - **Interactive charts.** Drag across a chart to zoom in, and the other charts of the page follow;
   double-click or "Reset zoom" goes back, and live updates no longer throw a zoomed view out.
   Clicking an entry in the legend hides that line and rescales the chart. The tooltip, and the bar

@@ -2,6 +2,7 @@
 import { api, clear, h, toast } from './lib.js';
 import { destroyAll } from './charts.js';
 import { updateCommand } from './pages/common.js';
+import * as shortcuts from './shortcuts.js';
 import * as overview from './pages/overview.js';
 import * as dashboard from './pages/dashboard.js';
 import * as timeline from './pages/timeline.js';
@@ -206,6 +207,9 @@ async function boot() {
     if (st.login_required && !st.logged_in) { showLogin(); return; }
     if (st.logged_in) addLogout(st.username);
   } catch { /* */ }
+  const keys = shortcuts.install();
+  document.getElementById('kbd-hint').addEventListener('click', () => keys.help());
+  document.getElementById('back-btn').addEventListener('click', () => history.back());
   await refreshStatus();
   connect();
   setInterval(refreshStatus, 15000);

@@ -1,12 +1,16 @@
 """FastAPI application: REST API under /api, frontend as static files."""
 from __future__ import annotations
 
+import mimetypes
 import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
+
+# Not in every Python's table (and the Pi's /etc/mime.types may lack it): the phone wants this type
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 from . import (auth, dashboard, devices, dns, dns_export, incidents, line, notify, overview, paths, pi, pihole, sessions,
                system)

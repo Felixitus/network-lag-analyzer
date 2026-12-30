@@ -2,6 +2,19 @@
 
 The pages of the web UI and how the analysis reaches its verdict. Back to the [README](../README.md).
 
+## On the phone and with the keyboard
+
+**As an app:** open the web UI on the phone and choose "Add to Home Screen" (iPhone: Safari's share
+menu; Android: Chrome's menu → "Add to Home screen" or "Install app"). It then has its own icon and
+opens full screen; the arrow at the top left goes back. There is no offline copy on purpose - the
+page needs the Pi, and old measurements would look current. With HTTPS and the self-signed
+certificate the phone has to accept the certificate once first.
+
+**Shortcuts:** `?` lists them. `L` (capital) is "I just had lag" for the last 30 seconds from any
+page; `g` followed by a letter opens a page: `o` overview, `l` live, `t` timeline, `i` incidents,
+`d` devices, `w` line, `n` DNS usage, `g` gaming, `p` Pi, `s` setup. They do nothing while you type
+in a field.
+
 ## The pages
 
 **Overview:** one line on top: all fine and for how long, or what is wrong. Below it a tile each

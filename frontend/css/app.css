@@ -640,3 +640,32 @@ dl.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px,
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* ------------------------------------------------------------------ app on the home screen, shortcuts */
+/* viewport-fit=cover: keep the bar and the footer clear of a notch and the home indicator */
+.topbar { padding-top: max(10px, env(safe-area-inset-top)); padding-left: max(24px, env(safe-area-inset-left));
+  padding-right: max(24px, env(safe-area-inset-right)); }
+.site-foot { padding-bottom: max(28px, env(safe-area-inset-bottom)); }
+#back-btn { display: none; font-size: 20px; line-height: 1; }
+@media (display-mode: standalone) {
+  #back-btn { display: inline-flex; align-items: center; justify-content: center; }
+}
+body.signed-out #back-btn, body.signed-out #kbd-hint { display: none; }
+
+.link-btn { background: none; border: 0; padding: 0; font: inherit; color: var(--text-secondary); cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
+/* no keyboard on a phone: the hint would only take room */
+@media (hover: none) { #kbd-hint { display: none; } }
+
+.kbd-backdrop { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+  padding: 16px; background: rgba(0, 0, 0, .35); }
+.kbd-help { width: min(420px, 100%); max-height: calc(100vh - 32px); overflow: auto; }
+.kbd-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.kbd-list li { display: grid; grid-template-columns: 88px 1fr; align-items: center; gap: 12px; }
+.kbd-keys { display: inline-flex; gap: 4px; }
+kbd { display: inline-block; min-width: 22px; padding: 2px 6px; border: 1px solid var(--border);
+  border-bottom-width: 2px; border-radius: 6px; background: var(--surface-2); color: var(--text-primary);
+  font: 600 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; text-align: center; }
+@media (max-width: 900px) {
+  .topbar { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+}
