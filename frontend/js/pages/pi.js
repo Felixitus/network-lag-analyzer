@@ -43,6 +43,9 @@ function healthCard(d) {
   return card;
 }
 
+// Energy Efficient Ethernet: "active" took a Pi 4 off the network behind a mesh access point
+const EEE_LABEL = { active: 'on (in use)', on: 'on (not in use)', off: 'off', unsupported: 'not supported' };
+
 function linkCard(d) {
   const lk = (d.health || {}).link;
   const rec = (d.health || {}).recent || {};
@@ -54,7 +57,9 @@ function linkCard(d) {
       row('Link', lk.carrier === null ? null : lk.carrier ? 'up' : 'DOWN', lk.speed_mbit > 0 ? `${lk.speed_mbit} Mbit/s ${lk.duplex || ''}` : null),
       row('Link drops', lk.carrier_changes, `since boot · last hour: ${rec.carrier_changes || 0}`),
       row('Receive errors', lk.rx_errors, `since boot · last hour: ${rec.rx_errors || 0}`),
-      row('Send errors', lk.tx_errors, 'since boot'));
+      row('Send errors', lk.tx_errors, 'since boot'),
+      row('Energy saving (EEE)', EEE_LABEL[(d.health || {}).eee] || null,
+        (d.health || {}).eee === 'active' ? 'can cost packets on a Pi 4 - see Operations → Troubleshooting' : null));
   } else ul.append(h('li', { class: 'small muted' }, 'Port counters not available on this system.'));
   for (const t of d.link_targets) {
     ul.append(row(t.kind === 'gateway' ? `Router ${t.address}` : t.kind === 'pc' ? `Gaming PC ${t.address}` : `LAN reference ${t.address}`,
