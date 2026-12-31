@@ -151,3 +151,26 @@ def test_dsl_detail_and_priority_in_dev_mode(client):
     assert p["series"]["ts"] and p["totals"]["rt_bps"] > 0
     w = client.get(f"/api/line/priority?start={p['start']}&end={p['start'] + 600}").json()
     assert w["start"] == p["start"]
+
+
+def _status(now, down=None, up=None, l2d=None, l2u=None, sync="Up", age=0):
+    return {"ts": now - age, "dsl": {"status": sync, "down_kbit": down, "up_kbit": up},
+            "addon": {"l2_down_kbit": l2d, "l2_up_kbit": l2u}}
+
+
+def test_the_slow_line_alarm_compares_the_net_rate_with_the_paid_speed():
+    paid = {"down": 50000, "up": 10000}
+    ok = contract.shortfall(_status(T0, 56000, 11000, 52000, 10500), paid, 90, T0)
+    assert ok == {"below": False, "dirs": [], "text": ""}
+    # the sync rate looks fine, the net rate on layer 2 is what is left for data
+    slow = contract.shortfall(_status(T0, 56000, 11000, 41000, 10500), paid, 90, T0)
+    assert slow["below"] and slow["dirs"] == ["Download 41.0 Mbit/s - 82 % of the paid 50 Mbit/s"]
+
+
+def test_the_slow_line_alarm_says_nothing_when_it_cannot_tell():
+    paid = {"down": 50000, "up": None}
+    assert contract.shortfall(None, paid, 90, T0) is None
+    assert contract.shortfall(_status(T0, 20000, age=2000), paid, 90, T0) is None      # stale values
+    assert contract.shortfall(_status(T0, 20000, sync="Down"), paid, 90, T0) is None   # the line alarm's case
+    assert contract.shortfall(_status(T0, 20000), {"down": None, "up": None}, 90, T0) is None
+    assert contract.shortfall(_status(T0, None, 9000), paid, 90, T0) is None           # only upload known, not paid

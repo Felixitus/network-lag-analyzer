@@ -145,6 +145,21 @@ once the network is back, marked "Sent late - from 23:01". Three alarms are abou
 * **The Pi restarted without shutting down** (or "The service stopped unexpectedly") on the next
   start after a power cut, a hang or a crash, with the last measurement before it.
 
+### Pausing notifications
+
+For an evening of known work on the network - a new router, cables moved - Setup → Notifications
+has "Pause: 1 h, 3 h, until 7:00" and "Resume now". The alarms keep running during a pause, so the
+all-clear still says how long a problem lasted, but nothing is sent; held messages appear in "Last
+messages". When the pause ends, an alarm that is still on is sent right away. The weekly report is
+not held back: it comes at the time you set for it. A pause lasts at most
+a day, so it cannot be forgotten.
+
+### Line slower than paid for
+
+With the paid speed entered on the Line page, a message comes when the line's rate stays under
+90 % of it (adjustable) for 15 minutes. While the FRITZ!Box gives no values, or the line has no
+DSL sync (that is the "Internet line" alarm), the alarm neither starts nor ends.
+
 ### HTTPS (optional)
 
 ```yaml

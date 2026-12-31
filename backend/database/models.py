@@ -19,7 +19,7 @@ This was not changed for tidiness: on a Raspberry Pi every write saved
 goes straight into the lifetime of the SD card.
 """
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -203,7 +203,8 @@ CREATE TABLE IF NOT EXISTS incidents (
     confidence   TEXT,
     analysis     BLOB,                   -- zlib-compressed JSON (repository.enc_analysis): evidence, top talkers, metrics
     session_id   INTEGER,
-    pcap_protected INTEGER NOT NULL DEFAULT 0
+    pcap_protected INTEGER NOT NULL DEFAULT 0,
+    note         TEXT                    -- the user's own words (schema 16): "updates ran", "router moved"
 );
 CREATE INDEX IF NOT EXISTS ix_incidents_time ON incidents(ts_start);
 

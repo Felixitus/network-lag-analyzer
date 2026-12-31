@@ -255,3 +255,22 @@ test('the widget setup carries the address and the key the script reads from the
   assert.ok(t.startsWith('nla-widget:'));
   assert.deepEqual(JSON.parse(t.slice('nla-widget:'.length)), { url: 'https://192.0.2.55:8088', key: 'nlaw_abc' });
 });
+
+test('a pause "until 7:00" ends today if 7:00 is still ahead, otherwise tomorrow', () => {
+  assert.equal(lib.minutesUntilHour(7, new Date(2026, 11, 31, 6, 30)), 30);
+  assert.equal(lib.minutesUntilHour(7, new Date(2026, 11, 31, 23, 0)), 480);
+  assert.equal(lib.minutesUntilHour(7, new Date(2026, 11, 31, 7, 0)), 1440);
+});
+
+test('the monthly report offers the last twelve months, across the new year', async () => {
+  const { lastMonths } = await import('../../frontend/js/pages/line.js');
+  const m = lastMonths(new Date(2027, 0, 15));
+  assert.equal(m.length, 12);
+  assert.deepEqual(m.slice(0, 3), ['2027-01', '2026-12', '2026-11']);
+  assert.equal(m[11], '2026-02');
+});
+
+test('the copied summary of an incident carries the note', async () => {
+  const { incidentText } = await import('../../frontend/js/pages/incidents.js');
+  assert.match(incidentText({ source: 'auto', ts_start: 1798000000, title: 'Ping spike', note: 'updates ran' }), /Note: updates ran/);
+});

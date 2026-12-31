@@ -13,8 +13,8 @@ from collections import deque
 from typing import Any
 
 from . import __version__
-from .analysis import backfill, bufferbloat, daily, impact, line, overview, path, pi_health, presence, weekly
-from .analysis.alerts import Alerts, Message, Outbox, delivered
+from .analysis import backfill, bufferbloat, contract, daily, impact, line, overview, path, pi_health, presence, weekly
+from .analysis.alerts import SNOOZE_KEY, Alerts, Message, Outbox, delivered
 from .analysis.categories import Classifier
 from .analysis.correlation import Correlator, Incident, analyze_user_report, dismiss_reason
 from .analysis.dns_ingest import DnsIngestor, delete_unused_domains, fold_completed_days, local_day, minutes_key
@@ -71,7 +71,7 @@ class Broadcaster:
 
 INTERRUPTED_TITLE = "Incident (interrupted by a restart)"
 # Which page a notification links to, by the first part of its key.
-PAGE_OF_ALERT = {"router_loss": "#/line", "internet_down": "#/line", "line": "#/line", "fritz": "#/line",
+PAGE_OF_ALERT = {"router_loss": "#/line", "internet_down": "#/line", "line": "#/line", "fritz": "#/line", "below_paid": "#/line",
                  "pihole_down": "#/dns", "pi_health": "#/pi", "pi_link": "#/pi", "pi_restart": "#/pi", "device": "#/devices/presence", "weekly": "#/"}
 
 
@@ -122,6 +122,7 @@ class Core:
         self.pi_health: dict = {}
         self.alerts = Alerts()
         self.outbox = Outbox()
+        self._snoozed = False
         self._unclean: dict | None = None     # how the previous run ended, sent once
         self.update_info: dict | None = None
         self.notify_log: deque = deque(maxlen=50)
@@ -874,6 +875,14 @@ class Core:
                 (int(last_events),)).fetchall())
             for ts, kind, msg in evs:
                 msgs.append(Message(f"fritz:{ts}", line.KIND_LABELS.get(kind, kind), msg, "default", "event"))
+        if n.below_paid:
+            paid = self.cfg.contract
+            sf = contract.shortfall(self.line_status, {"down": paid.down_mbit * 1000 if paid.down_mbit else None,
+                                                       "up": paid.up_mbit * 1000 if paid.up_mbit else None},
+                                    n.below_paid_pct, now)
+            if sf is not None:      # unknown keeps the state: no all-clear that nobody measured
+                msgs += a.condition("below_paid", now, sf["below"], "The line is slower than paid for", sf["text"],
+                                    15 * 60, "default")
         if n.new_device:
             acked = await self.db.read(lambda c: repo.get_setting(c, presence.ACK_KEY, {}))
             known = await self.db.read(lambda c: set(repo.get_setting(c, "notified_devices", [])))
@@ -887,7 +896,8 @@ class Core:
             if self._notified_devices - known:
                 done = sorted(known | self._notified_devices)[-500:]
                 await self.db.write(lambda c: repo.set_setting(c, "notified_devices", done))
-        await self._deliver(now, msgs)
+        if not await self._hold_if_snoozed(now, msgs):
+            await self._deliver(now, msgs)
         if n.weekly_report:
             last = await self.db.read(lambda c: repo.get_setting(c, "weekly_report_last", None))
             if weekly.due(now, last, n.weekly_day, n.weekly_hour):
@@ -922,6 +932,23 @@ class Core:
     async def send_weekly_report(self, now: float) -> dict:
         r = await self.weekly_report(now)
         return await self._send(Message(f"weekly:{r['end']}", r["title"], r["text"], "low", "report"))
+
+    async def _hold_if_snoozed(self, now: float, msgs: list[Message]) -> bool:
+        """True while notifications are paused. The alerts still run - so the all-clear and the
+        duration stay right - but nothing goes out, the late messages of the outbox included; held
+        messages only appear in the log. When the pause ends, alerts still on are repeated at once."""
+        until = await self.db.read(lambda c: repo.get_setting(c, SNOOZE_KEY, 0)) or 0
+        if now < until:
+            self._snoozed = True
+            for m in msgs:
+                self.notify_log.appendleft({"ts": now, "key": m.key, "title": m.title, "body": m.body, "kind": m.kind,
+                                            "result": {}, "held": True})
+            return True
+        if self._snoozed:
+            self._snoozed = False
+            self.alerts.wake()
+            log.info("Notification pause ended")
+        return False
 
     async def _deliver(self, now: float, msgs: list[Message]) -> None:
         """Late messages first, in their order, then the new ones. After the first message no channel
@@ -1206,8 +1233,14 @@ class Core:
 
     EVENT_SQL = ("INSERT OR REPLACE INTO events(id, type, severity, ts_start, ts_end, peak, baseline, target, mac, "
                  "details, incident_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
-    INCIDENT_SQL = ("INSERT OR REPLACE INTO incidents(id, source, ts_start, ts_end, reported_at, title, cause, category, "
-                    "confidence, analysis, session_id, pcap_protected) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
+    # An upsert, not INSERT OR REPLACE: an incident is written again when it closes, and a REPLACE
+    # deletes the row first - a note the user wrote while it was still open would be gone.
+    INCIDENT_SQL = ("INSERT INTO incidents(id, source, ts_start, ts_end, reported_at, title, cause, category, "
+                    "confidence, analysis, session_id, pcap_protected) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) "
+                    "ON CONFLICT(id) DO UPDATE SET source=excluded.source, ts_start=excluded.ts_start, "
+                    "ts_end=excluded.ts_end, reported_at=excluded.reported_at, title=excluded.title, "
+                    "cause=excluded.cause, category=excluded.category, confidence=excluded.confidence, "
+                    "analysis=excluded.analysis, session_id=excluded.session_id, pcap_protected=excluded.pcap_protected")
 
     def _event_started(self, ev: Event) -> None:
         self.correlator.event_started(ev)

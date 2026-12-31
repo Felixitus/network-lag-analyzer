@@ -97,6 +97,7 @@ notify:
   router_loss_pct: 5           # packet loss to the router over 2 minutes
   internet_down_seconds: 60
   pi_link: true                # router and LAN reference lose packets together: the Pi's own link
+  below_paid_pct: 90           # line rate under this share of the paid speed for 15 min
 
 # Login is mandatory. Create the account on the Pi:
 #   cd /opt/network-lag-analyzer && sudo -u nla env NLA_CONFIG=/etc/network-lag-analyzer/config.yaml \

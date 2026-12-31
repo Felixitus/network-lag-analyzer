@@ -236,3 +236,67 @@ def test_the_outbox_drops_repeats_and_messages_older_than_a_day():
     box.keep(0, Message("a", "x", ""))
     box.keep(90_000, Message("b", "y", ""))
     assert [m.title for _, m in box.take(90_000)] == ["y"]
+
+
+def H(client):
+    return {"X-CSRF-Token": client.cookies.get("nla_csrf")}
+
+
+def test_a_pause_holds_every_message_back_and_repeats_what_is_still_on_afterwards(client, monkeypatch):
+    from backend.analysis.alerts import Alerts
+    core = client.app.state.core
+    sent = []
+
+    async def fake_send(m):
+        sent.append(m)
+        return {}
+    monkeypatch.setattr(core, "_send", fake_send)
+    monkeypatch.setattr(core, "alerts", Alerts())
+    core.cfg.notify.enabled, core.cfg.notify.internet_down, core.cfg.notify.internet_down_seconds = True, True, 10
+    for k in ("router_loss", "pihole_down", "pi_health", "line", "new_device", "pi_link", "below_paid", "weekly_report"):
+        setattr(core.cfg.notify, k, False)
+    monkeypatch.setattr(core.hub, "internet_online", lambda: False)
+    run = lambda t: asyncio.run_coroutine_threadsafe(core._notify_round(t, t), core.loop).result(5)   # noqa: E731
+    r = client.post("/api/notify/snooze", json={"minutes": 60}, headers=H(client)).json()
+    assert r["snooze_until"] > time.time() + 3500
+    assert client.get("/api/notify").json()["snooze_until"] == r["snooze_until"]
+    run(1000)
+    run(1015)
+    assert sent == [] and core.alerts.active() == ["internet_down"]
+    assert core.notify_log[0]["held"] and core.notify_log[0]["key"] == "internet_down"
+    assert client.post("/api/notify/snooze", json={"minutes": 0}, headers=H(client)).json()["snooze_until"] is None
+    assert client.get("/api/notify").json()["snooze_until"] is None
+    run(1030)
+    run(1045)
+    # its first message was held back: repeated at once, not only after the 30 min cooldown
+    assert [(m.key, m.kind) for m in sent] == [("internet_down", "repeat")]
+
+
+def test_a_pause_is_at_most_a_day(client):
+    assert client.post("/api/notify/snooze", json={"minutes": 1441}, headers=H(client)).status_code == 422
+    assert client.post("/api/notify/snooze", json={"minutes": -1}, headers=H(client)).status_code == 422
+
+
+def test_late_messages_wait_for_the_end_of_a_pause_too(client, monkeypatch):
+    from backend.analysis.alerts import Alerts, Message
+    core = client.app.state.core
+    sent = []
+
+    async def fake_send(m):
+        sent.append(m)
+        return {}
+    monkeypatch.setattr(core, "_send", fake_send)
+    monkeypatch.setattr(core, "alerts", Alerts())
+    core.cfg.notify.enabled = True
+    for k in ("router_loss", "internet_down", "pihole_down", "pi_health", "line", "new_device", "pi_link",
+              "below_paid", "weekly_report"):
+        setattr(core.cfg.notify, k, False)
+    now = time.time()
+    core.outbox.keep(now - 60, Message("pi_link", "The Pi's own network connection loses packets", "x"))
+    run = lambda t: asyncio.run_coroutine_threadsafe(core._notify_round(t, t), core.loop).result(5)   # noqa: E731
+    client.post("/api/notify/snooze", json={"minutes": 30}, headers=H(client))
+    run(now)
+    assert sent == [] and len(core.outbox.items) == 1
+    client.post("/api/notify/snooze", json={"minutes": 0}, headers=H(client))
+    run(now + 30)
+    assert [m.key for m in sent] == ["pi_link"] and not core.outbox.items
