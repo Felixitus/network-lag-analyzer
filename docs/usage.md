@@ -7,8 +7,22 @@ The pages of the web UI and how the analysis reaches its verdict. Back to the [R
 **As an app:** open the web UI on the phone and choose "Add to Home Screen" (iPhone: Safari's share
 menu; Android: Chrome's menu → "Add to Home screen" or "Install app"). It then has its own icon and
 opens full screen; the arrow at the top left goes back. There is no offline copy on purpose - the
-page needs the Pi, and old measurements would look current. With HTTPS and the self-signed
-certificate the phone has to accept the certificate once first.
+page needs the Pi, and old measurements would look current. With HTTPS, trust the Pi's root
+certificate on the phone first (Setup → Phone & widget; Setup guide → HTTPS). Away from home it
+works over the FRITZ!Box VPN (WireGuard; with "on demand" the iPhone connects by itself).
+
+**Widget on the iPhone:** with the free app [Scriptable](https://scriptable.app). Setup → Phone &
+widget: "Copy widget script" and paste it into a new Scriptable script; "New widget key" → "Copy
+setup" and run the script once - it keeps address and key in the iOS keychain. Then add a
+Scriptable widget to the home or lock screen and pick the script. Small: the verdict and the
+ping; medium: plus the five lights and the last incident; on the lock screen the ping or one line.
+
+The key opens only a summary (`GET /api/widget/status`: lights, ping, loss, last incident) -
+no device list, no DNS, nothing that changes anything, and not the rest of the API. Only its
+SHA-256 is stored; a new key replaces the old one, "Revoke" ends it at once, and Setup shows when it
+was last used. iOS refreshes widgets on its own schedule, roughly every 10-30 minutes - for live
+values open the app. Without VPN or with an untrusted certificate the widget says "Pi not
+reachable" instead of showing old values.
 
 **Shortcuts:** `?` lists them. `L` (capital) is "I just had lag" for the last 30 seconds from any
 page; `g` followed by a letter opens a page: `o` overview, `l` live, `t` timeline, `i` incidents,

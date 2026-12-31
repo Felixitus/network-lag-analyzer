@@ -36,7 +36,8 @@ CSRF_COOKIE = "nla_csrf"
 CSRF_HEADER = "x-csrf-token"
 SESSION_COOKIE = "nla_session"
 UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
-OPEN_API = {"/api/auth/state", "/api/auth/login", "/api/health"}
+# The widget status checks a key of its own instead of a session (api/widget.py)
+OPEN_API = {"/api/auth/state", "/api/auth/login", "/api/health", "/api/widget/status"}
 ACCOUNT_KEY = "auth_account"
 USERNAME_RE = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
 MIN_PASSWORD = 10

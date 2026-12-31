@@ -1,5 +1,5 @@
 // Setup wizard and settings.
-import { api, clear, fmtBytes, fmtDateTime, h, statusIcon, toast } from '../lib.js';
+import { api, clear, copyText, fmtBytes, fmtDateTime, h, statusIcon, toast } from '../lib.js';
 import { segmented } from './common.js';
 
 function get(obj, path) { return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj); }
@@ -81,6 +81,73 @@ function section(title, sub, fieldsForm, extra) {
   });
   return h('div', { class: 'card stack' }, h('div', null, h('h3', null, title), sub ? h('p', { class: 'small muted', style: { margin: '4px 0 0' } }, sub) : null),
     fieldsForm.el, h('div', { class: 'row' }, save, extra || null));
+}
+
+// ---------------------------------------------------------------- phone & widget
+/** What the widget script reads from the clipboard: the address it should call and its key. */
+export function widgetSetup(url, key) { return `nla-widget:${JSON.stringify({ url, key })}`; }
+
+function phoneCard() {
+  const card = h('div', { class: 'card stack' }, h('div', null, h('h3', null, 'Phone & widget'),
+    h('p', { class: 'small muted', style: { margin: '4px 0 0' } },
+      'The web UI as an app on the home screen, and a widget for the iPhone (Scriptable app). Away from home over the FRITZ!Box VPN.')));
+  const tls = h('div', { class: 'stack-sm' });
+  api('api/widget/tls').then(t => {
+    if (!t.https) {
+      tls.append(h('p', { class: 'small' }, h('b', null, '1. No certificate needed: '), 'HTTPS is off, app and widget connect over plain http - fine inside your home network and the VPN.'));
+      return;
+    }
+    tls.append(h('p', { class: 'small' }, h('b', null, '1. Trust this Pi once. '),
+      'Open this page on the phone in Safari (not in the home-screen app), tap "Root certificate", then iPhone: Settings → Profile Downloaded → Install, and Settings → General → About → ',
+      'Certificate Trust Settings → switch it on. After that, no warning any more - in Safari, the home-screen app and the widget. It can vouch only for your home network.'),
+    h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } },
+      h('a', { class: 'btn', href: 'api/widget/root.crt', download: '' }, 'Root certificate'),
+      h('span', { class: 'small muted mono' }, t.fingerprint ? `SHA-256 ${t.fingerprint.slice(0, 23)}…` : 'made at the next start')));
+  }).catch(() => null);
+  const appHint = h('p', { class: 'small' }, h('b', null, '2. App on the home screen: '),
+    'Safari → Share → "Add to Home Screen". It opens full screen, like an app.');
+
+  const keyState = h('div', { class: 'small muted' });
+  const out = h('div', { class: 'stack-sm' });
+  const btnNew = h('button', { class: 'btn', type: 'button' }, 'New widget key');
+  const btnRevoke = h('button', { class: 'btn', type: 'button' }, 'Revoke');
+  const btnScript = h('button', { class: 'btn', type: 'button' }, 'Copy widget script');
+  const showState = k => {
+    keyState.textContent = k.exists
+      ? `Widget key made ${fmtDateTime(k.created)} · ${k.last_used ? `last used ${fmtDateTime(k.last_used)}` : 'not used yet'}`
+      : 'No widget key - nothing can read the widget status.';
+    btnRevoke.style.display = k.exists ? '' : 'none';
+  };
+  api('api/widget/key').then(showState).catch(() => null);
+  btnNew.addEventListener('click', async () => {
+    if (keyState.textContent.startsWith('Widget key made') && !confirm('A new key replaces the old one: a widget set up with it stops working. Continue?')) return;
+    try {
+      const r = await api('api/widget/key', { method: 'POST', body: {} });
+      const url = new URL('.', location.href).href.replace(/\/$/, '');
+      const copy = h('button', { class: 'btn primary', type: 'button' }, 'Copy setup');
+      copy.addEventListener('click', async () => toast(await copyText(widgetSetup(url, r.key)) ? 'Setup copied - now run the script in Scriptable' : 'Copying failed'));
+      clear(out).append(h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } }, copy,
+        h('span', { class: 'small' }, `For ${url} - shown only now; make a new one if you lose it.`)));
+      showState(await api('api/widget/key'));
+    } catch (e) { toast(e.message); }
+  });
+  btnRevoke.addEventListener('click', async () => {
+    if (!confirm('Revoke the widget key? Every widget set up with it stops at once.')) return;
+    try { showState(await api('api/widget/key', { method: 'DELETE' })); clear(out); toast('Widget key revoked'); } catch (e) { toast(e.message); }
+  });
+  btnScript.addEventListener('click', async () => {
+    try {
+      const t = await (await fetch('widget/network-lag-widget.js', { cache: 'no-store' })).text();
+      toast(await copyText(t) ? 'Script copied - paste it into a new Scriptable script' : 'Copying failed');
+    } catch (e) { toast(e.message); }
+  });
+  card.append(tls, appHint,
+    h('p', { class: 'small' }, h('b', null, '3. Widget: '),
+      'install Scriptable from the App Store. Here: "Copy widget script", in Scriptable a new script, paste. ',
+      'Then "New widget key" → "Copy setup" and run the script once. Finally add a Scriptable widget to the home or lock screen and pick the script. ',
+      'The key opens only the status summary - nothing that changes anything.'),
+    h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } }, btnScript, btnNew, btnRevoke), keyState, out);
+  return card;
 }
 
 // ---------------------------------------------------------------- database
@@ -522,6 +589,7 @@ export async function mount(main, { refreshStatus, store }) {
     nf, h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, nTest, wPreview, wSend));
   notif.append(nOut, wOut, h('details', null, h('summary', { class: 'small', style: { cursor: 'pointer' } }, 'Last messages'), nLog));
   main.append(h('div', { style: { height: '16px' } }), notif);
+  main.append(h('div', { style: { height: '16px' } }), phoneCard());
 
   const thr = form(cfg, [
     { path: 'thresholds.ping_warning', label: 'Ping warning (ms)', type: 'number' },

@@ -248,3 +248,10 @@ test('shortcuts: "g" then a letter opens a page, typing into a field is left alo
   assert.equal(resolveKey(key('L', { ctrlKey: true }), { g: 0 }, 0).action, null);
   assert.equal(new Set(PAGES.map(p => p[0])).size, PAGES.length);         // every letter once
 });
+
+test('the widget setup carries the address and the key the script reads from the clipboard', async () => {
+  const { widgetSetup } = await import('../../frontend/js/pages/settings.js');
+  const t = widgetSetup('https://192.0.2.55:8088', 'nlaw_abc');
+  assert.ok(t.startsWith('nla-widget:'));
+  assert.deepEqual(JSON.parse(t.slice('nla-widget:'.length)), { url: 'https://192.0.2.55:8088', key: 'nlaw_abc' });
+});

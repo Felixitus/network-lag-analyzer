@@ -336,4 +336,74 @@ def test_the_home_screen_files_are_served_without_a_login(client):
         assert client.get("/icons/apple-touch-icon.png").status_code == 200
         assert client.get("/api/status").status_code == 401        # the data still needs the login
     finally:
+        client.cookies.clear()
         client.cookies.update(jar)
+
+
+def test_the_widget_key_opens_only_the_status_summary(client):
+    assert login(client).status_code == 200
+    key = client.post("/api/widget/key", json={}, headers=csrf(client)).json()["key"]
+    assert client.get("/api/widget/key").json()["exists"] is True
+    jar = dict(client.cookies)
+    client.cookies.clear()
+    try:
+        bearer = {"Authorization": f"Bearer {key}"}
+        st = client.get("/api/widget/status", headers=bearer)
+        assert st.status_code == 200 and {"verdict", "lights", "ping_ms", "last_incident"} <= set(st.json())
+        assert "devices" not in st.text and "mac" not in st.json()
+        assert client.get("/api/widget/status").status_code == 401
+        assert client.get("/api/widget/status", headers={"Authorization": f"Bearer {key}x"}).status_code == 401
+        # the key is no session: everything else stays locked, making or revoking a key too
+        assert client.get("/api/status", headers=bearer).status_code == 401
+        assert client.get("/api/widget/key", headers=bearer).status_code == 401
+        assert client.get("/api/widget/root.crt", headers=bearer).status_code == 401
+    finally:
+        client.cookies.clear()          # the open requests got a CSRF cookie of their own
+        client.cookies.update(jar)
+    assert client.get("/api/widget/key").json()["last_used"] is not None
+    new = client.post("/api/widget/key", json={}, headers=csrf(client)).json()["key"]
+    assert client.get("/api/widget/status", headers={"Authorization": f"Bearer {key}"}).status_code == 401
+    client.delete("/api/widget/key", headers=csrf(client))
+    assert client.get("/api/widget/status", headers={"Authorization": f"Bearer {new}"}).status_code == 401
+
+
+def test_the_widget_script_is_served_and_holds_no_secret(client):
+    jar = dict(client.cookies)
+    client.cookies.clear()
+    try:
+        r = client.get("/widget/network-lag-widget.js")
+        assert r.status_code == 200 and "api/widget/status" in r.text and "nlaw_" not in r.text
+    finally:
+        client.cookies.clear()          # the open requests got a CSRF cookie of their own
+        client.cookies.update(jar)
+
+
+def test_the_root_certificate_can_be_downloaded_once_https_is_on(client):
+    pytest.importorskip("cryptography")
+    from backend.util import tls_cert
+    core = client.app.state.core
+    assert client.get("/api/widget/root.crt").status_code == 404          # HTTPS off: nothing to trust
+    core.cfg.server.https = True
+    try:
+        d = os.path.join(core.cfg.data_dir, "tls")
+        tls_cert.ensure(d, ["192.0.2.55"])
+        r = client.get("/api/widget/root.crt")
+        assert r.status_code == 200 and r.content == tls_cert.ca_der(d)
+        assert r.headers["content-type"] == "application/x-x509-ca-cert"
+        assert client.get("/api/widget/tls").json()["fingerprint"] == tls_cert.fingerprint(d)
+    finally:
+        core.cfg.server.https = False
+
+
+def test_noting_the_last_use_never_brings_a_revoked_widget_key_back(tmp_path):
+    from backend.api import widget
+    from backend.database import repository as repo
+    from backend.database.repository import Database
+    db = Database(str(tmp_path / "x.sqlite3"))
+    db.init_sync()
+    db.write_sync(lambda c: repo.set_setting(c, widget.KEY_SETTING, {"hash": "aa", "created": 1, "last_used": None}))
+    assert db.write_sync(lambda c: widget.touch_key(c, "aa", 5)) is True
+    db.write_sync(lambda c: c.execute("DELETE FROM settings WHERE key=?", (widget.KEY_SETTING,)))   # revoked meanwhile
+    assert db.write_sync(lambda c: widget.touch_key(c, "aa", 9)) is False
+    assert db.read_sync(lambda c: repo.get_setting(c, widget.KEY_SETTING, None)) is None
+    db.close()

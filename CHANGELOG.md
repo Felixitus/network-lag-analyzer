@@ -10,6 +10,13 @@ versions follow [SemVer](https://semver.org/).
   Android: Chrome's menu) gives the web UI its own icon and opens it full screen, with a back
   button in the top bar and room for the notch. Nothing is stored for offline use: what it
   shows is always measured now.
+- **Widget for the iPhone** (Scriptable app): verdict, ping, the five lights and the last incident
+  on the home and lock screen, also away from home over the VPN. It uses a key of its own that
+  opens only this summary; Setup → Phone & widget makes, shows and revokes it.
+- **A root certificate of the Pi's own for HTTPS.** Trust it once on the phone or PC and the
+  warning is gone, also after the server certificate is renewed; downloadable in Setup. The server
+  certificate meets Apple's rules (800 days, server authentication) and is renewed at the start
+  before it runs out or when the Pi's address changes.
 - **Keyboard shortcuts.** `L` reports "I just had lag" from any page, `g` and a letter opens a
   page (`g o` overview, `g l` live, `g i` incidents, ...), `?` lists them all.
 - **Alarms about the Pi's own network.** A message when the router and the LAN reference lose
