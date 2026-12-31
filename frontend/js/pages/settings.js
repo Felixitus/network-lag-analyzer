@@ -1,5 +1,5 @@
 // Setup wizard and settings.
-import { api, clear, fmtBytes, fmtDateTime, h, statusIcon, toast } from '../lib.js';
+import { api, clear, fmtBytes, fmtDateTime, fmtTime, h, minutesUntilHour, statusIcon, toast } from '../lib.js';
 import { segmented } from './common.js';
 
 function get(obj, path) { return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj); }
@@ -469,6 +469,8 @@ export async function mount(main, { refreshStatus, store }) {
       { path: 'notify.pi_health', label: 'Raspberry Pi critical (power, heat, storage, restart without shutdown)', type: 'bool' },
       { path: 'notify.pi_link', label: 'The Pi\'s own network connection loses packets', type: 'bool' },
       { path: 'notify.line', label: 'Internet line (DSL lost, disconnected)', type: 'bool' },
+      { path: 'notify.below_paid', label: 'Line slower than paid for (15 min)', type: 'bool', help: 'Needs the paid speed on the Line page' },
+      { path: 'notify.below_paid_pct', label: '… under (% of the paid speed)', type: 'number', when: v => v('notify.below_paid') },
       { path: 'notify.new_device', label: 'New device in the network', type: 'bool' },
       { path: 'notify.cooldown_minutes', label: 'Repeat an ongoing alert after (min)', type: 'number' },
       { heading: 'Weekly report' },
@@ -511,16 +513,30 @@ export async function mount(main, { refreshStatus, store }) {
     wSend.disabled = false;
   });
   const nLog = h('ul', { class: 'list small' });
+  // A pause for a night of known work on the network - the alerts keep running, nothing is sent
+  const snooze = h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } });
+  const showSnooze = until => {
+    const pause = minutes => async () => {
+      try { showSnooze((await api('api/notify/snooze', { method: 'POST', body: { minutes } })).snooze_until); } catch (e) { toast(e.message); }
+    };
+    const btn = (label, minutes) => { const b = h('button', { class: 'btn', type: 'button' }, label); b.addEventListener('click', pause(minutes)); return b; };
+    clear(snooze).append(until
+      ? h('span', { class: 'badge warning' }, `Paused until ${new Date(until * 1000).toDateString() === new Date().toDateString() ? fmtTime(until, false) : fmtDateTime(until)}`)
+      : h('span', { class: 'small muted' }, 'Pause:'),
+    ...(until ? [btn('Resume now', 0)] : [btn('1 h', 60), btn('3 h', 180), btn('Until 7:00', minutesUntilHour(7))]));
+  };
   api('api/notify').then(r => {
+    showSnooze(r.snooze_until);
     if (!r.log.length) { nLog.append(h('li', { class: 'muted' }, 'No messages sent since the last start.')); return; }
     nLog.append(...r.log.slice(0, 10).map(m => h('li', null, h('b', null, m.title), h('span', { class: 'muted' }, ` · ${fmtDateTime(m.ts)}`),
       h('div', { class: 'secondary' }, m.body),
-      h('div', { class: 'muted' }, Object.entries(m.result).map(([ch, err]) => `${ch}: ${err || 'sent'}`).join(' · ') || 'no channel'))));
+      h('div', { class: 'muted' }, m.held ? 'held back - notifications were paused'
+        : Object.entries(m.result).map(([ch, err]) => `${ch}: ${err || 'sent'}`).join(' · ') || 'no channel'))));
   }).catch(() => null);
   const notif = section('Notifications',
     'Save first, then send a test.',
     nf, h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, nTest, wPreview, wSend));
-  notif.append(nOut, wOut, h('details', null, h('summary', { class: 'small', style: { cursor: 'pointer' } }, 'Last messages'), nLog));
+  notif.append(snooze, nOut, wOut, h('details', null, h('summary', { class: 'small', style: { cursor: 'pointer' } }, 'Last messages'), nLog));
   main.append(h('div', { style: { height: '16px' } }), notif);
 
   const thr = form(cfg, [

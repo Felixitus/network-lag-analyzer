@@ -206,6 +206,12 @@ def _v15_line_l2(conn: sqlite3.Connection) -> None:
                 conn.execute(f"ALTER TABLE line_stats ADD COLUMN {col} INTEGER")
 
 
+def _v16_incident_note(conn: sqlite3.Connection) -> None:
+    """Version 16: a note of the user's own on an incident."""
+    if _table_exists(conn, "incidents") and "note" not in _columns(conn, "incidents"):
+        conn.execute("ALTER TABLE incidents ADD COLUMN note TEXT")
+
+
 def _is_real(conn: sqlite3.Connection, table: str, column: str) -> bool:
     for r in conn.execute(f"PRAGMA table_info({table})"):
         if r[1] == column:
@@ -225,6 +231,7 @@ STEPS: list[tuple[int, str, object]] = [
     (12, "Incident analyses compressed, events by reference", _v12_compress_incidents),
     (13, "TLS server name of connections", _v13_flow_sni),
     (15, "Layer 2 rates of the internet line", _v15_line_l2),
+    (16, "Notes on incidents", _v16_incident_note),
 ]
 
 

@@ -165,3 +165,49 @@ def test_outage_report_is_a_german_excel_csv(client):
     assert r.status_code == 200 and r.content.startswith("﻿".encode())
     text = r.content.decode("utf-8-sig")
     assert text.startswith("Outage report;") and "Start;End;Minutes;FRITZ!Box events" in text
+
+
+def test_the_monthly_report_lists_every_day_and_leaves_unmeasured_days_empty(tmp_path):
+    from backend.analysis import monthly
+    db = Database(str(tmp_path / "x.sqlite3"))
+    db.init_sync()
+    start, end = monthly.month_bounds("2026-11")
+    assert time.localtime(start)[:3] == (2026, 11, 1) and time.localtime(end)[:3] == (2026, 12, 1)
+    day2 = start + 86400 + 3600                      # 2 Nov, 01:00
+
+    def fill(c):
+        _minutes(c, start + 3600, "..xxx..")         # 1 Nov: 7 minutes measured, 3 of them down
+        _minutes(c, day2, "....")
+        c.execute("INSERT INTO fritz_events(ts, kind, grp, msg) VALUES (?, 'dsl_down', 'dsl', 'DSL antwortet nicht')",
+                  (start + 3700,))
+        c.execute("INSERT INTO incidents(id, source, ts_start) VALUES (1, 'auto', ?)", (start + 3700,))
+        c.execute("INSERT INTO incidents(id, source, ts_start) VALUES (2, 'user', ?)", (day2,))
+        for i, (d, l2) in enumerate(((56000, 55000), (56000, 40000))):
+            c.execute(repo.INSERT_LINE, repo.line_params(day2 + 300 * i, {"status": "Up", "down_kbit": d}, None,
+                                                         {"l2_down_kbit": l2}))
+    db.write_sync(fill)
+    rep = db.read_sync(lambda c: monthly.collect(c, start, end, {"down": 50000, "up": None}, end + 10))
+    days = rep["days"]
+    assert len(days) == 30 and days[0]["day"] == "2026-11-01" and days[-1]["day"] == "2026-11-30"
+    d1, d2, d3 = days[0], days[1], days[2]
+    assert (d1["measured_min"], d1["down_min"], d1["outages"], d1["dsl_down"], d1["incidents"]) == (7, 3, 1, 1, 1)
+    assert (d2["measured_min"], d2["down_min"], d2["reports"]) == (4, 0, 1)
+    assert d2["down_min_kbit"] == 40000 and d2["down_ok_pct"] is not None and d2["down_ok_pct"] < 100
+    # nothing measured is not "no outage"
+    assert d3["measured_min"] == 0 and d3["down_min"] is None and d3["outages"] is None
+    rows = monthly.table(rep, {"down_mbit": 50, "up_mbit": None}, "test", end)
+    assert rows[3] == ["Paid speed", "Download 50 Mbit/s"]
+    total = next(r for r in rows if r and r[0] == "Total")
+    assert total[1:5] == [11, 3, 1, 1] and total[8] == 40.0
+    db.close()
+
+
+def test_the_monthly_report_is_a_csv_and_refuses_odd_months(client):
+    r = client.get("/api/line/report.csv?month=" + time.strftime("%Y-%m"))
+    assert r.status_code == 200 and r.content.startswith("﻿".encode())
+    text = r.content.decode("utf-8-sig")
+    assert text.startswith("Monthly line report;") and "Day;Minutes measured;Outage minutes" in text
+    assert client.get("/api/line/report.csv?month=2026-13").status_code == 422
+    assert client.get("/api/line/report.csv?month=2999-01").status_code == 422
+    assert client.get("/api/line/report.csv?month=x").status_code == 422
+    assert client.get("/api/line/report.csv?month=0001-01").status_code == 422

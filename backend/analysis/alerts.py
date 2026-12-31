@@ -9,6 +9,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+# Until when no message goes out (epoch seconds, in the settings table): a pause for a night of
+# known work on the network, without switching every alert off and forgetting to switch it on again.
+SNOOZE_KEY = "notify_snooze_until"
+SNOOZE_MAX_S = 24 * 3600
+
 
 @dataclass
 class Message:
@@ -54,6 +59,13 @@ class Alerts:
 
     def active(self) -> list[str]:
         return [k for k, s in self.states.items() if s.active]
+
+    def wake(self) -> None:
+        """After a pause: an alert that is still on is repeated in the next round instead of after its
+        cooldown - its first message may have been held back."""
+        for s in self.states.values():
+            if s.active:
+                s.last_sent = float("-inf")
 
 
 def delivered(result: dict) -> bool:

@@ -6,6 +6,15 @@ versions follow [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Pause notifications** for 1 h, 3 h or until 7:00 in Setup → Notifications - for an evening of
+  known work on the network. The alarms keep running, held messages are listed, and what is still
+  on is sent when the pause ends.
+- **Alarm when the line is slower than paid for**: the line's rate under 90 % (adjustable) of the
+  paid speed for 15 minutes.
+- **Your note on an incident** - "updates were running" - in the list, on the incident page and in
+  the copied summary. It never changes the analysis.
+- **Monthly report for the provider** on the Line page: per day outages, FRITZ!Box events,
+  incidents and the line rate against the paid speed, as CSV.
 - **Alarms about the Pi's own network.** A message when the router and the LAN reference lose
   packets at the same time - the Pi's cable, port or switch -, "Internet down" says when the Pi
   itself is cut off, and after a power cut, a hang or a crash the next start reports it with the

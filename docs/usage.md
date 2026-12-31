@@ -84,6 +84,14 @@ official measurement of the Bundesnetzagentur. "Highest use" per day is the high
 average the Pi measured - traffic, not a speed test. Time without measurements counts nowhere,
 time without DSL as "without line", never as a rate of 0.
 
+### Monthly report for the provider
+
+"Monthly report (CSV)" on the Line page, next to the outage report, gives one row per day of the
+chosen month: minutes the Pi measured, outage minutes and outages, "DSL sync lost" and
+"disconnected" from the FRITZ!Box log, incidents and your own lag reports, and the line rate
+(lowest, median, share of the time at the paid speed) - with a total row. A day the Pi did not
+measure stays empty instead of showing "0 minutes of outage".
+
 ### Upload by priority and DSL details (FRITZ!OS 8.5)
 
 The FRITZ!Box's online monitor splits the upload into its priority classes: real-time and high
@@ -221,6 +229,12 @@ In short:
 * Lookups that bypass Pi-hole (DNS over HTTPS, iCloud Private Relay, VPN, fixed DNS
   servers) are missing; the client identification check on the page lists devices that
   never ask Pi-hole.
+
+## Your note on an incident
+
+Every incident has a field "Your note" for what you knew and the measurement could not: "updates
+were running", "the router was moved". The note shows in the list of incidents and in the copied
+summary; it never changes the cause or its confidence.
 
 ## Look up a moment
 

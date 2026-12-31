@@ -217,9 +217,9 @@ hr.sep { border: 0; border-top: 1px solid var(--border); margin: 12px 0; }
 input[type="date"] { border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary);
   border-radius: var(--radius-sm); padding: 6px 9px; font: inherit; }
 .btn[disabled] { opacity: .55; cursor: not-allowed; }
-input[type=text], input[type=password], input[type=number], select {
+input[type=text], input[type=password], input[type=number], select, textarea {
   background: var(--surface-1); border: 1px solid var(--axis); border-radius: var(--radius-sm); padding: 7px 10px; min-width: 0; }
-input:focus, select:focus, button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+input:focus, select:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px 16px; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field label { font-size: 12px; color: var(--text-secondary); font-weight: 600; }
@@ -640,3 +640,7 @@ dl.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px,
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* The user's own note on an incident: set apart from the measured cause */
+.inc-note { color: var(--text-secondary, inherit); font-style: italic; margin-top: 2px; }
+.card textarea { width: 100%; box-sizing: border-box; font: inherit; color: inherit; resize: vertical; }

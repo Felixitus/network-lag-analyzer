@@ -5,11 +5,11 @@ import asyncio
 import time
 from typing import Literal
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from .. import __version__
-from ..analysis import contract, line
+from ..analysis import contract, line, monthly
 from ..database import repository as repo
 from ..util.tabular import CsvFormat, csv_stream
 
@@ -170,3 +170,28 @@ async def outage_report(request: Request, days: int = Query(30, ge=1, le=730), l
     fn = f"outages-{time.strftime('%Y%m%d')}.csv"
     return StreamingResponse(csv_stream(rows, CsvFormat(locale)), media_type="text/csv; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="{fn}"', "Cache-Control": "no-store"})
+
+
+@router.get("/report.csv")
+async def monthly_report(request: Request, month: str | None = Query(None, pattern=r"^\d{4}-\d{2}$"),
+                         locale: Literal["de", "en"] = "de"):
+    """A month of the line per day, for the provider: outages, FRITZ!Box events, incidents, rate against
+    the paid speed. Without month: the current one."""
+    core = request.app.state.core
+    now = time.time()
+    month = month or time.strftime("%Y-%m", time.localtime(now))
+    try:
+        start, end = monthly.month_bounds(month)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from None
+    if start > now:
+        raise HTTPException(422, "This month has not begun yet")
+    paid = core.cfg.contract
+    paid_kbit = {"down": paid.down_mbit * 1000 if paid.down_mbit else None,
+                 "up": paid.up_mbit * 1000 if paid.up_mbit else None}
+    await core.db.flush()
+    rep = await core.db.read(lambda c: monthly.collect(c, start, end, paid_kbit, now))
+    rows = monthly.table(rep, {"down_mbit": paid.down_mbit, "up_mbit": paid.up_mbit}, __version__, now)
+    return StreamingResponse(csv_stream(rows, CsvFormat(locale)), media_type="text/csv; charset=utf-8",
+                             headers={"Content-Disposition": f'attachment; filename="line-report-{month}.csv"',
+                                      "Cache-Control": "no-store"})
