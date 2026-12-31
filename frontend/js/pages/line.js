@@ -61,7 +61,10 @@ export function lastMonths(now = new Date(), n = 12) {
 function monthReport() {
   const sel = h('select', { 'aria-label': 'Month of the report' }, ...lastMonths().map(m => h('option', { value: m }, m)));
   const link = h('a', { class: 'btn', download: '' }, 'Monthly report (CSV)');
-  const upd = () => { link.href = `api/line/report.csv?month=${sel.value}`; };
+  const upd = () => {
+    const m = /^\d{4}-\d{2}$/.test(sel.value) ? sel.value : lastMonths()[0];
+    link.href = `api/line/report.csv?month=${encodeURIComponent(m)}`;
+  };
   sel.addEventListener('change', upd); upd();
   return h('span', { class: 'row', style: { gap: '4px' } }, sel, link);
 }
