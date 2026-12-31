@@ -12,7 +12,7 @@ Language: **English** - UI, comments, commit messages, log messages, tests, docs
 ## Commands
 
 ```bash
-python3 -m pytest tests -q                    # all tests (currently 585, must be green)
+python3 -m pytest tests -q                    # all tests (currently 587, must be green)
 node --test tests/frontend/*.test.mjs         # web UI helpers (needs frontend/package.json, see CI)
 NLA_DEV_MODE=1 NLA_DATA_DIR=/tmp/nla NLA_CONFIG=/nonexistent.yaml \
   NLA_PORT=8088 python3 -m backend.main       # dev mode with simulated data
@@ -104,7 +104,7 @@ backend/
                           paths.py: path measurements)
     security.py           mandatory login, server-side sessions, CSRF, headers
     auth.py               login/logout/password change, /api/health
-    widget.py             phone widget: read-only status behind its own key, the root certificate
+    widget.py             the phone: widget status and lag report, each behind a key of its own; the root certificate
   account.py              CLI: create the login account on the Pi (never via the web UI)
   util/tls_cert.py        HTTPS: the Pi's own root and the server certificate it signs (iOS rules), renewed at start
   util/secretbox.py       passwords from the web UI stored encrypted; the key (secret.key) never goes into a backup

@@ -1,9 +1,16 @@
-"""The phone widget: a read-only summary behind a key of its own, and the root certificate to trust.
+"""The phone: a widget, "I just had lag" by Siri, and the root certificate to trust.
 
-A widget (Scriptable on the iPhone) cannot log in: it has no cookies, and the account password
-does not belong in a script on the phone. It gets a key that opens only GET /api/widget/status -
-the lights and the last incident, nothing that changes anything, no device list, no DNS. Only the
-key's SHA-256 is stored; a new key replaces the old one, and "revoke" ends it at once.
+A widget (Scriptable) or a Shortcut cannot log in: it has no cookies, and the account password
+does not belong on the phone. Each gets a key of its own that opens one thing only:
+
+* the widget key: GET /api/widget/status - the lights and the last incident, nothing that changes
+  anything, no device list, no DNS;
+* the report key: POST /api/widget/lag - "I just had lag", from a Shortcut (Siri, the Action
+  button, a tap on the home screen), answered with one sentence to speak.
+
+Two keys, not one with both rights: the widget key sits in a script that runs every few minutes,
+the report key in a Shortcut - losing one does not hand out the other. Only the SHA-256 of a key is
+stored; a new key replaces the old one, and "revoke" ends it at once.
 """
 from __future__ import annotations
 
@@ -14,8 +21,11 @@ import os
 import secrets
 import time
 
-from fastapi import APIRouter, HTTPException, Request
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
+from pydantic import BaseModel
 
 from ..analysis import overview as ov
 from ..database import repository as repo
@@ -25,8 +35,12 @@ log = logging.getLogger(__name__)
 _last_warning = 0.0         # wrong keys are logged at most once a minute
 
 KEY_SETTING = "widget_key"
-STATUS_PATH = "/api/widget/status"
+# kind → (settings key, prefix of the key; the prefix says what a key found somewhere is for)
+KINDS = {"widget": (KEY_SETTING, "nlaw_"), "report": ("report_key", "nlar_")}
+Kind = Literal["widget", "report"]
 TOUCH_S = 300              # last use is written at most this often
+REPORT_GAP_S = 15          # one report per this many seconds: a Shortcut run twice is one lag
+_last_report = 0.0
 
 
 def _digest(key: str) -> str:
@@ -42,56 +56,101 @@ def key_matches(stored: dict | None, header: str | None) -> bool:
     return hmac.compare_digest(_digest(key.strip()), stored["hash"])
 
 
-def touch_key(c, digest: str, now: float) -> bool:
+def touch_key(c, digest: str, now: float, setting: str = KEY_SETTING) -> bool:
     """Notes the key's last use. Read again inside the write: a key revoked or replaced while the
     request ran must not come back by writing the copy read at its start."""
-    cur = repo.get_setting(c, KEY_SETTING, None)
+    cur = repo.get_setting(c, setting, None)
     if not cur or cur.get("hash") != digest:
         return False
-    repo.set_setting(c, KEY_SETTING, {**cur, "last_used": now})
+    repo.set_setting(c, setting, {**cur, "last_used": now})
     return True
 
 
-@router.get("/key")
-async def key_state(request: Request):
+async def _require(request: Request, kind: str) -> None:
+    """The request's bearer key must be the current key of this kind - 401 otherwise."""
     core = request.app.state.core
-    k = await core.db.read(lambda c: repo.get_setting(c, KEY_SETTING, None))
-    return {"exists": bool(k), "created": (k or {}).get("created"), "last_used": (k or {}).get("last_used")}
-
-
-@router.post("/key")
-async def key_new(request: Request):
-    """A new key, shown once. The old one stops working."""
-    core = request.app.state.core
-    key = "nlaw_" + secrets.token_urlsafe(32)
-    await core.db.write(lambda c: repo.set_setting(c, KEY_SETTING, {"hash": _digest(key), "created": time.time(),
-                                                                     "last_used": None}))
-    return {"key": key, "url": core.ui_url("") or ""}
-
-
-@router.delete("/key")
-async def key_revoke(request: Request):
-    core = request.app.state.core
-    await core.db.write(lambda c: c.execute("DELETE FROM settings WHERE key=?", (KEY_SETTING,)))
-    return {"exists": False}
-
-
-@router.get("/status")
-async def status(request: Request):
-    """Open without a login session (see security.OPEN_API), but only with the widget key."""
-    core = request.app.state.core
-    stored = await core.db.read(lambda c: repo.get_setting(c, KEY_SETTING, None))
+    setting = KINDS[kind][0]
+    stored = await core.db.read(lambda c: repo.get_setting(c, setting, None))
     header = request.headers.get("authorization")
     now = time.time()
     if not key_matches(stored, header):
         global _last_warning
         if header and now - _last_warning > 60:
             _last_warning = now
-            log.warning("Widget status asked with a wrong or revoked key from %s",
+            log.warning("%s key wrong or revoked, from %s", kind.capitalize(),
                         request.client.host if request.client else "?")
-        raise HTTPException(401, "Widget key missing or wrong - make a new one in Setup → Phone & widget")
+        raise HTTPException(401, f"{kind.capitalize()} key missing or wrong - make a new one in Setup → Phone & widget")
     if not stored.get("last_used") or now - stored["last_used"] > TOUCH_S:
-        await core.db.write(lambda c: touch_key(c, stored["hash"], now))
+        await core.db.write(lambda c: touch_key(c, stored["hash"], now, setting))
+
+
+@router.get("/key")
+async def key_state(request: Request, kind: Kind = Query("widget")):
+    core = request.app.state.core
+    k = await core.db.read(lambda c: repo.get_setting(c, KINDS[kind][0], None))
+    return {"kind": kind, "exists": bool(k), "created": (k or {}).get("created"),
+            "last_used": (k or {}).get("last_used")}
+
+
+@router.post("/key")
+async def key_new(request: Request, kind: Kind = Query("widget")):
+    """A new key, shown once. The old one of this kind stops working."""
+    core = request.app.state.core
+    setting, prefix = KINDS[kind]
+    key = prefix + secrets.token_urlsafe(32)
+    await core.db.write(lambda c: repo.set_setting(c, setting, {"hash": _digest(key), "created": time.time(),
+                                                                "last_used": None}))
+    log.info("New %s key made by %s", kind, getattr(request.state, "username", None) or "-")
+    return {"kind": kind, "key": key, "url": core.ui_url("") or ""}
+
+
+@router.delete("/key")
+async def key_revoke(request: Request, kind: Kind = Query("widget")):
+    core = request.app.state.core
+    await core.db.write(lambda c: c.execute("DELETE FROM settings WHERE key=?", (KINDS[kind][0],)))
+    log.info("%s key revoked by %s", kind.capitalize(), getattr(request.state, "username", None) or "-")
+    return {"kind": kind, "exists": False}
+
+
+class Lag(BaseModel):
+    window: Literal[10, 30, 60, 300] = 30
+
+
+def spoken(inc: dict) -> str:
+    """One sentence for Siri or a notification: what the analysis found, as carefully as the page."""
+    cause = (inc.get("cause") or "").strip().rstrip(".")
+    conf = inc.get("confidence")
+    if not cause:
+        return "Lag reported. The analysis named no cause."
+    if inc.get("category") == "unknown":
+        # "Possible cause: no anomalies" would sound like a finding; it is the absence of one
+        return f"Lag reported. {cause}."
+    return f"Lag reported. Possible cause: {cause}" + (f" - confidence {conf}." if conf else ".")
+
+
+@router.post("/lag")
+async def lag(request: Request, body: Lag | None = None):
+    """'I just had lag' from a Shortcut. Open without a session and without the CSRF token (see
+    security.BEARER_ONLY): the report key in the Authorization header is the proof, and a browser
+    on another site cannot set that header."""
+    global _last_report
+    await _require(request, "report")
+    core = request.app.state.core
+    now = time.time()
+    if now - _last_report < REPORT_GAP_S:
+        raise HTTPException(429, "Lag was reported a moment ago - that report covers it")
+    _last_report = now
+    inc = await core.report_lag((body or Lag()).window)
+    return {"id": inc["id"], "text": spoken(inc), "cause": inc.get("cause"), "confidence": inc.get("confidence"),
+            "url": core.ui_url(f"#/incident/{inc['id']}") or ""}
+
+
+@router.get("/status")
+async def status(request: Request):
+    """Open without a login session (see security.OPEN_API), but only with the widget key."""
+    core = request.app.state.core
+    await _require(request, "widget")
+    now = time.time()
 
     def q(c):
         last = c.execute("SELECT id, source, ts_start, ts_end, title, cause FROM incidents "

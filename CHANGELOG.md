@@ -13,6 +13,8 @@ versions follow [SemVer](https://semver.org/).
 - **Widget for the iPhone** (Scriptable app): verdict, ping, the five lights and the last incident
   on the home and lock screen, also away from home over the VPN. It uses a key of its own that
   opens only this summary; Setup → Phone & widget makes, shows and revokes it.
+- **"I just had lag" by Siri or the Action button**: an iPhone Shortcut reports the moment with a
+  key that can only do this, and Siri says what the analysis found.
 - **A root certificate of the Pi's own for HTTPS.** Trust it once on the phone or PC and the
   warning is gone, also after the server certificate is renewed; downloadable in Setup. The server
   certificate meets Apple's rules (800 days, server authentication) and is renewed at the start

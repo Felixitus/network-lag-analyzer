@@ -107,47 +107,77 @@ function phoneCard() {
   const appHint = h('p', { class: 'small' }, h('b', null, '2. App on the home screen: '),
     'Safari → Share → "Add to Home Screen". It opens full screen, like an app.');
 
-  const keyState = h('div', { class: 'small muted' });
-  const out = h('div', { class: 'stack-sm' });
-  const btnNew = h('button', { class: 'btn', type: 'button' }, 'New widget key');
-  const btnRevoke = h('button', { class: 'btn', type: 'button' }, 'Revoke');
-  const btnScript = h('button', { class: 'btn', type: 'button' }, 'Copy widget script');
-  const showState = k => {
-    keyState.textContent = k.exists
-      ? `Widget key made ${fmtDateTime(k.created)} · ${k.last_used ? `last used ${fmtDateTime(k.last_used)}` : 'not used yet'}`
-      : 'No widget key - nothing can read the widget status.';
-    btnRevoke.style.display = k.exists ? '' : 'none';
+  const url = new URL('.', location.href).href.replace(/\/$/, '');
+  const row = (...els) => h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } }, ...els);
+  const copyBtn = (label, text, done, primary = false) => {
+    const b = h('button', { class: `btn${primary ? ' primary' : ''}`, type: 'button' }, label);
+    b.addEventListener('click', async () => toast(await copyText(text) ? done : 'Copying failed'));
+    return b;
   };
-  api('api/widget/key').then(showState).catch(() => null);
-  btnNew.addEventListener('click', async () => {
-    if (keyState.textContent.startsWith('Widget key made') && !confirm('A new key replaces the old one: a widget set up with it stops working. Continue?')) return;
-    try {
-      const r = await api('api/widget/key', { method: 'POST', body: {} });
-      const url = new URL('.', location.href).href.replace(/\/$/, '');
-      const copy = h('button', { class: 'btn primary', type: 'button' }, 'Copy setup');
-      copy.addEventListener('click', async () => toast(await copyText(widgetSetup(url, r.key)) ? 'Setup copied - now run the script in Scriptable' : 'Copying failed'));
-      clear(out).append(h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } }, copy,
-        h('span', { class: 'small' }, `For ${url} - shown only now; make a new one if you lose it.`)));
-      showState(await api('api/widget/key'));
-    } catch (e) { toast(e.message); }
+
+  const widget = keyBlock('widget', {
+    name: 'widget key', none: 'No widget key - nothing can read the widget status.',
+    replaces: 'a widget set up with it stops working',
+    made: key => [copyBtn('Copy setup', widgetSetup(url, key), 'Setup copied - now run the script in Scriptable', true)],
   });
-  btnRevoke.addEventListener('click', async () => {
-    if (!confirm('Revoke the widget key? Every widget set up with it stops at once.')) return;
-    try { showState(await api('api/widget/key', { method: 'DELETE' })); clear(out); toast('Widget key revoked'); } catch (e) { toast(e.message); }
-  });
+  const btnScript = h('button', { class: 'btn', type: 'button' }, 'Copy widget script');
   btnScript.addEventListener('click', async () => {
     try {
       const t = await (await fetch('widget/network-lag-widget.js', { cache: 'no-store' })).text();
       toast(await copyText(t) ? 'Script copied - paste it into a new Scriptable script' : 'Copying failed');
     } catch (e) { toast(e.message); }
   });
+  const report = keyBlock('report', {
+    name: 'report key', none: 'No report key - no Shortcut can report lag.',
+    replaces: 'a Shortcut set up with it stops working',
+    made: key => [copyBtn('Copy address', `${url}/api/widget/lag`, 'Address copied'),
+      copyBtn('Copy header value', `Bearer ${key}`, 'Header value copied', true)],
+  });
   card.append(tls, appHint,
     h('p', { class: 'small' }, h('b', null, '3. Widget: '),
       'install Scriptable from the App Store. Here: "Copy widget script", in Scriptable a new script, paste. ',
       'Then "New widget key" → "Copy setup" and run the script once. Finally add a Scriptable widget to the home or lock screen and pick the script. ',
       'The key opens only the status summary - nothing that changes anything.'),
-    h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } }, btnScript, btnNew, btnRevoke), keyState, out);
+    row(btnScript, ...widget.buttons), widget.state, widget.out,
+    h('p', { class: 'small' }, h('b', null, '4. "I just had lag" by Siri or the Action button: '),
+      'here "New report key". In the Shortcuts app a new shortcut named e.g. "Lag" with the action "Get Contents of URL": ',
+      'the copied address, method POST, header "Authorization" with the copied header value. Then "Get Dictionary Value" for "text" ',
+      'and "Speak Text" (or "Show Notification"). Now "Hey Siri, Lag" reports the last 30 seconds and says what was found; ',
+      'the Action button (Settings → Action Button → Shortcut) or a home-screen icon do the same. This key can only report lag.'),
+    row(...report.buttons), report.state, report.out);
   return card;
+}
+
+/** Make, show and revoke one kind of phone key. A new key is shown once, with what to copy. */
+function keyBlock(kind, { name, none, replaces, made }) {
+  const state = h('div', { class: 'small muted' });
+  const out = h('div', { class: 'stack-sm' });
+  const btnNew = h('button', { class: 'btn', type: 'button' }, `New ${name}`);
+  const btnRevoke = h('button', { class: 'btn', type: 'button' }, 'Revoke');
+  let exists = false;
+  const show = k => {
+    exists = k.exists;
+    const cap = name[0].toUpperCase() + name.slice(1);
+    state.textContent = k.exists
+      ? `${cap} made ${fmtDateTime(k.created)} · ${k.last_used ? `last used ${fmtDateTime(k.last_used)}` : 'not used yet'}`
+      : none;
+    btnRevoke.style.display = k.exists ? '' : 'none';
+  };
+  api(`api/widget/key?kind=${kind}`).then(show).catch(() => null);
+  btnNew.addEventListener('click', async () => {
+    if (exists && !confirm(`A new ${name} replaces the old one: ${replaces}. Continue?`)) return;
+    try {
+      const r = await api(`api/widget/key?kind=${kind}`, { method: 'POST', body: {} });
+      clear(out).append(h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } }, ...made(r.key),
+        h('span', { class: 'small' }, 'Shown only now; make a new one if you lose it.')));
+      show(await api(`api/widget/key?kind=${kind}`));
+    } catch (e) { toast(e.message); }
+  });
+  btnRevoke.addEventListener('click', async () => {
+    if (!confirm(`Revoke the ${name}? Everything set up with it stops at once.`)) return;
+    try { show(await api(`api/widget/key?kind=${kind}`, { method: 'DELETE' })); clear(out); toast(`The ${name} is revoked`); } catch (e) { toast(e.message); }
+  });
+  return { buttons: [btnNew, btnRevoke], state, out };
 }
 
 // ---------------------------------------------------------------- database

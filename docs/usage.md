@@ -24,6 +24,21 @@ was last used. iOS refreshes widgets on its own schedule, roughly every 10-30 mi
 values open the app. Without VPN or with an untrusted certificate the widget says "Pi not
 reachable" instead of showing old values.
 
+**"I just had lag" by Siri, the Action button or a tap:** Setup → Phone & widget → "New report key".
+In the iPhone's Shortcuts app make a shortcut, e.g. named "Lag":
+
+1. "Get Contents of URL" - the copied address (`…/api/widget/lag`), method **POST**, a header
+   **Authorization** with the copied value (`Bearer nlar_…`). A JSON body `{"window": 60}` changes
+   the 30 seconds that are analyzed (10, 30, 60 or 300).
+2. "Get Dictionary Value" - key `text`.
+3. "Speak Text" or "Show Notification".
+
+"Hey Siri, Lag" then reports the moment and says what the analysis found, in one or two seconds;
+the Action button (Settings → Action Button → Shortcut), a home-screen icon or the lock screen do the
+same. The answer also has `url`, a link to the incident. The report key can do nothing but this - it
+does not open the widget status, and the widget key cannot report. A second report within 15 seconds
+is refused (a shortcut run twice is one lag).
+
 **Shortcuts:** `?` lists them. `L` (capital) is "I just had lag" for the last 30 seconds from any
 page; `g` followed by a letter opens a page: `o` overview, `l` live, `t` timeline, `i` incidents,
 `d` devices, `w` line, `n` DNS usage, `g` gaming, `p` Pi, `s` setup. They do nothing while you type

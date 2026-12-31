@@ -407,3 +407,50 @@ def test_noting_the_last_use_never_brings_a_revoked_widget_key_back(tmp_path):
     assert db.write_sync(lambda c: widget.touch_key(c, "aa", 9)) is False
     assert db.read_sync(lambda c: repo.get_setting(c, widget.KEY_SETTING, None)) is None
     db.close()
+
+
+def test_the_report_key_reports_lag_and_opens_nothing_else(client, monkeypatch):
+    from backend.api import widget
+    if not client.get("/api/auth/state").json().get("logged_in"):
+        assert login(client).status_code == 200
+    rk = client.post("/api/widget/key?kind=report", json={}, headers=csrf(client)).json()["key"]
+    wk = client.post("/api/widget/key?kind=widget", json={}, headers=csrf(client)).json()["key"]
+    assert rk.startswith("nlar_") and wk.startswith("nlaw_")
+    core = client.app.state.core
+
+    async def fake_report(window):
+        return {"id": 4711, "cause": "Upload saturates the line", "confidence": "low", "window": window}
+    monkeypatch.setattr(core, "report_lag", fake_report)
+    monkeypatch.setattr(widget, "_last_report", 0.0)
+    jar = dict(client.cookies)
+    client.cookies.clear()
+    try:
+        # a Shortcut sends no cookie and no CSRF token: the key in the header is the proof
+        r = client.post("/api/widget/lag", json={"window": 30}, headers={"Authorization": f"Bearer {rk}"})
+        assert r.status_code == 200 and r.json()["id"] == 4711
+        assert r.json()["text"] == "Lag reported. Possible cause: Upload saturates the line - confidence low."
+        again = client.post("/api/widget/lag", headers={"Authorization": f"Bearer {rk}"})
+        assert again.status_code == 429                                  # run twice: one lag
+        widget._last_report = 0.0
+        # each key opens its own door only
+        assert client.post("/api/widget/lag", headers={"Authorization": f"Bearer {wk}"}).status_code == 401
+        assert client.get("/api/widget/status", headers={"Authorization": f"Bearer {rk}"}).status_code == 401
+        assert client.post("/api/widget/lag").status_code == 401
+        # the exemption from the CSRF token is for this path only
+        assert client.post("/api/lag-report", json={}, headers={"Authorization": f"Bearer {rk}"}).status_code == 403
+    finally:
+        client.cookies.clear()
+        client.cookies.update(jar)
+    assert client.get("/api/widget/key?kind=report").json()["last_used"] is not None
+    client.delete("/api/widget/key?kind=report", headers=csrf(client))
+    client.delete("/api/widget/key?kind=widget", headers=csrf(client))
+    assert client.post("/api/widget/lag", headers={"Authorization": f"Bearer {rk}"}).status_code == 401
+
+
+def test_the_spoken_answer_says_when_no_cause_was_found():
+    from backend.api import widget
+    assert widget.spoken({"cause": None}) == "Lag reported. The analysis named no cause."
+    assert widget.spoken({"cause": "Wi-Fi.", "confidence": None}) == "Lag reported. Possible cause: Wi-Fi."
+    nothing = {"cause": "No network anomalies were measured in the reported time span", "category": "unknown",
+               "confidence": "low"}
+    assert widget.spoken(nothing) == "Lag reported. No network anomalies were measured in the reported time span."
