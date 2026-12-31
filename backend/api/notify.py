@@ -3,10 +3,16 @@ from __future__ import annotations
 
 import time
 
-from fastapi import APIRouter, HTTPException, Request
+import logging
 
-from ..analysis.alerts import Message
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from ..analysis.alerts import SNOOZE_KEY, SNOOZE_MAX_S, Message
 from ..collectors import notify as nt
+from ..database import repository as repo
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/notify")
 
@@ -15,8 +21,27 @@ router = APIRouter(prefix="/api/notify")
 async def notify_state(request: Request):
     core = request.app.state.core
     n = core.cfg.notify
+    until = await core.db.read(lambda c: repo.get_setting(c, SNOOZE_KEY, 0)) or 0
     return {"enabled": n.enabled, "channels": nt.channels(n), "active": core.alerts.active(),
-            "log": list(core.notify_log)}
+            "snooze_until": until if until > time.time() else None, "log": list(core.notify_log)}
+
+
+class Snooze(BaseModel):
+    minutes: int = Field(..., ge=0, le=SNOOZE_MAX_S // 60)     # 0 = notifications on again
+
+
+@router.post("/snooze")
+async def notify_snooze(request: Request, body: Snooze):
+    """Pause every notification for a while (at most a day, so it cannot be forgotten)."""
+    core = request.app.state.core
+    until = time.time() + body.minutes * 60 if body.minutes else 0
+    await core.db.write(lambda c: repo.set_setting(c, SNOOZE_KEY, until))
+    who = getattr(request.state, "username", None) or "-"
+    if until:
+        log.info("Notifications paused until %s by %s", time.strftime("%Y-%m-%d %H:%M", time.localtime(until)), who)
+    else:
+        log.info("Notification pause ended by %s", who)
+    return {"snooze_until": until or None}
 
 
 @router.post("/test")

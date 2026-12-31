@@ -67,7 +67,8 @@ async function list(main) {
       h('td', { class: 'num' }, `#${i.id}`),
       h('td', { class: 'nowrap' }, h('div', null, fmtTime(i.ts_start)), recent ? h('div', { class: 'small muted' }, ago(i.ts_start)) : null),
       h('td', null, impactBadge(i.impact), i.source === 'user' ? h('div', { class: 'small secondary' }, 'reported by you') : null),
-      h('td', null, h('div', null, i.title || '–'), h('div', { class: 'small secondary' }, i.cause || (i.ts_end ? 'not analyzed' : 'running…'))),
+      h('td', null, h('div', null, i.title || '–'), h('div', { class: 'small secondary' }, i.cause || (i.ts_end ? 'not analyzed' : 'running…')),
+        i.note ? h('div', { class: 'small inc-note' }, `✎ ${i.note}`) : null),
       h('td', null, confBadge(i.confidence)),
       h('td', { class: 'num nowrap' }, m.ping_peak != null ? `${fmtMs(m.ping_before)} → ${fmtMs(m.ping_peak)} ms` : '–'),
       h('td', { class: 'num nowrap' }, m.loss_pct != null ? `${m.loss_pct} %` : '–'),
@@ -194,7 +195,7 @@ async function detail(main, id) {
       fact('Gateway', fmtMs(m.gw_before), fmtMs(m.gw_peak), 'ms'),
       fact('Upload (peak)', null, m.up_peak != null ? fmtMbit(m.up_peak) : null, 'Mbit/s'),
       fact('Download (peak)', null, m.down_peak != null ? fmtMbit(m.down_peak) : null, 'Mbit/s')));
-  main.append(head);
+  main.append(head, noteCard(d));
 
   // ---------------------------------------------------------------- cause
   const cause = h('div', { class: 'card stack' },
@@ -341,12 +342,31 @@ async function detail(main, id) {
   main.append(moreSection('How this was analyzed', 'time windows, rules checked and the connections', ...analysis, fc));
 }
 
+/** The user's own note: what they knew and the measurement could not. Never changes the analysis. */
+function noteCard(d) {
+  const ta = h('textarea', { rows: 2, maxlength: 1000, placeholder: 'e.g. "updates were running", "router moved" - only for you, it does not change the analysis' });
+  ta.value = d.note || '';
+  const save = h('button', { class: 'btn', type: 'button', disabled: true }, 'Save note');
+  ta.addEventListener('input', () => { save.disabled = ta.value.trim() === (d.note || ''); });
+  save.addEventListener('click', async () => {
+    save.disabled = true;
+    try {
+      d.note = (await api(`api/incidents/${d.id}/note`, { method: 'PUT', body: { note: ta.value } })).note;
+      ta.value = d.note || '';
+      toast(d.note ? 'Note saved' : 'Note removed');
+    } catch (e) { toast(e.message); save.disabled = false; }
+  });
+  return h('div', { class: 'card stack-sm', style: { marginTop: '16px' } },
+    h('div', { class: 'card-head' }, h('h2', null, 'Your note'), save), ta);
+}
+
 /** Plain text of an incident, for a ticket with the provider or a message to someone. */
 export function incidentText(d) {
   const a = d.analysis || {};
   const lines = [`${d.source === 'user' ? 'Lag reported' : 'Incident'} on ${fmtDateTime(d.ts_start)}`];
   if (d.ts_end) lines.push(`Duration: ${fmtDuration(d.ts_end - d.ts_start)}`);
   if (d.title) lines.push(d.title);
+  if (d.note) lines.push(`Note: ${d.note}`);
   if (d.cause) lines.push(`Possible cause: ${d.cause} (confidence: ${CONF_LABEL[d.confidence] || d.confidence || 'not rated'})`);
   const evidence = a.evidence || [];
   if (evidence.length) lines.push('', 'Evidence:', ...evidence.map(e => `- ${e}`));

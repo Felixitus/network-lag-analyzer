@@ -184,6 +184,9 @@ class NotifyCfg(BaseModel):
     # losses on the Pi's own cable link: router and LAN reference both lossy for 2 minutes
     pi_link: bool = True
     line: bool = True
+    # the line's rate under this share of the paid speed (contract) for 15 minutes
+    below_paid: bool = True
+    below_paid_pct: int = Field(90, ge=10, le=100)
     # A summary of the past week: outages, worst hours, new devices, DNS signs
     weekly_report: bool = True
     weekly_day: int = Field(0, ge=0, le=6)               # 0 = Monday

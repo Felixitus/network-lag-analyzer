@@ -69,6 +69,12 @@ export function fmtDay(ts, now = Date.now() / 1000) {
   const diff = Math.round((day(now) - day(ts)) / 86400000);
   return diff === 0 ? 'Today' : diff === 1 ? 'Yesterday' : fmtDate(ts);
 }
+/** Minutes until the next hour:00 (tomorrow if it has passed today), for "pause until 7:00". */
+export function minutesUntilHour(hour, now = new Date()) {
+  const t = new Date(now); t.setHours(hour, 0, 0, 0);
+  if (t <= now) t.setDate(t.getDate() + 1);
+  return Math.max(1, Math.min(1440, Math.ceil((t - now) / 60000)));
+}
 export function ago(ts) {
   const s = Date.now() / 1000 - ts;
   if (s < 60) return 'just now';

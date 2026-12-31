@@ -47,11 +47,35 @@ function currentCard(st) {
   return box;
 }
 
+/** The last twelve months as 'YYYY-MM', newest first. */
+export function lastMonths(now = new Date(), n = 12) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+  }
+  return out;
+}
+
+/** Per day of a month: outages, FRITZ!Box events, incidents, the rate against the paid speed - for the provider. */
+function monthReport() {
+  const sel = h('select', { 'aria-label': 'Month of the report' }, ...lastMonths().map(m => h('option', { value: m }, m)));
+  const link = h('a', { class: 'btn', download: '' }, 'Monthly report (CSV)');
+  const upd = () => {
+    const m = /^\d{4}-\d{2}$/.test(sel.value) ? sel.value : lastMonths()[0];
+    link.href = `api/line/report.csv?month=${encodeURIComponent(m)}`;
+  };
+  sel.addEventListener('change', upd); upd();
+  return h('span', { class: 'row', style: { gap: '4px' } }, sel, link);
+}
+
 function outagesCard(d, range) {
   const card = h('div', { class: 'card stack' },
     h('div', { class: 'card-head' }, h('div', null, h('h2', null, 'Outages'),
       h('div', { class: 'sub' }, `${d.outages.length} outages, ${d.outage_minutes} min in total`)),
-    h('a', { class: 'btn', href: `api/line/outages.csv?days=${range === '24h' ? 1 : range === '7d' ? 7 : 30}`, download: '' }, 'Outage report (CSV)')));
+    h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } },
+      h('a', { class: 'btn', href: `api/line/outages.csv?days=${range === '24h' ? 1 : range === '7d' ? 7 : 30}`, download: '' }, 'Outage report (CSV)'),
+      monthReport())));
   if (!d.outages.length) { card.append(h('div', { class: 'empty' }, 'No outage in this time span.')); return card; }
   card.append(h('ul', { class: 'list' }, ...d.outages.slice().reverse().map(o => h('li', null,
     h('div', { class: 'row' }, h('b', null, `${dt(o.start)} – ${fmtTime(o.end, false)}`), h('span', { class: 'spacer' }),

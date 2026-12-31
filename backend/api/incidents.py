@@ -11,7 +11,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..analysis import impact
 from ..analysis.events import EVENT_LABELS
@@ -91,7 +91,7 @@ async def incidents(request: Request, limit: int = Query(50, ge=1, le=500), befo
 
     def q(c):
         sql = ("SELECT id, source, ts_start, ts_end, reported_at, title, cause, category, confidence, session_id, "
-               "analysis FROM incidents WHERE 1=1")
+               "note, analysis FROM incidents WHERE 1=1")
         args: list = []
         if before:
             sql += " AND id < ?"
@@ -162,6 +162,26 @@ async def incident(request: Request, incident_id: int):
     d["dns_upstreams"] = await dns.upstream_report(core, d["ts_start"] - 60, (d["ts_end"] or d["ts_start"]) + 60)
     d["deep_capture_enabled"] = core.cfg.deep_capture.enabled
     return d
+
+
+NOTE_MAX = 1000
+
+
+class Note(BaseModel):
+    note: str = Field("", max_length=NOTE_MAX)
+
+
+@router.put("/incidents/{incident_id}/note")
+async def incident_note(request: Request, incident_id: int, body: Note):
+    """The user's own words on an incident - what they knew and the measurement could not ("updates ran").
+    Kept apart from the analysis: it never changes the cause or its confidence."""
+    core = core_of(request)
+    text = body.note.strip() or None
+    await core.db.flush()
+    n = await core.db.write(lambda c: c.execute("UPDATE incidents SET note=? WHERE id=?", (text, incident_id)).rowcount)
+    if not n:
+        raise HTTPException(404, "Incident not found")
+    return {"id": incident_id, "note": text}
 
 
 @router.get("/incidents/{incident_id}/pcap")

@@ -87,3 +87,36 @@ def compliance(rows: list[dict], paid_kbit: dict, end: int, peaks: dict | None =
             row[f"{d}_peak_kbit"] = round(pk / 1000) if pk else None
         out["days"].append(row)
     return out
+
+
+STALE_S = 3 * 300 + 60          # three missed polls: the line values no longer say how the line is now
+
+
+def shortfall(status: dict | None, paid_kbit: dict, pct: float, now: float) -> dict | None:
+    """The current line rate against the paid speed, for the alarm.
+
+    None = cannot be told (no FRITZ!Box values, stale values, no paid speed entered, no DSL sync):
+    the alarm then keeps its state instead of reporting an all-clear nobody measured.
+    Otherwise {"below": bool, "text": str, "dirs": [...]}, "below" when a direction lies under pct %."""
+    st = status or {}
+    dsl, addon = st.get("dsl") or {}, st.get("addon") or {}
+    if not st.get("ts") or now - st["ts"] > STALE_S or not dsl:
+        return None
+    if str(dsl.get("status") or "").lower() != "up":
+        return None                 # no sync is the line alarm's business, not a slow line
+    dirs, seen = [], False
+    for d, label in (("down", "Download"), ("up", "Upload")):
+        paid = paid_kbit.get(d)
+        rate = addon.get(f"l2_{d}_kbit")
+        if rate is None:
+            rate = dsl.get(f"{d}_kbit")
+        if not paid or rate is None:
+            continue
+        seen = True
+        share = 100 * rate / paid
+        if share < pct:
+            dirs.append(f"{label} {rate / 1000:.1f} Mbit/s - {share:.0f} % of the paid {paid / 1000:g} Mbit/s")
+    if not seen:
+        return None
+    return {"below": bool(dirs), "dirs": dirs,
+            "text": ("; ".join(dirs) + ". Line rate from the FRITZ!Box: no download can be faster.") if dirs else ""}
