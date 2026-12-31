@@ -36,7 +36,11 @@ CSRF_COOKIE = "nla_csrf"
 CSRF_HEADER = "x-csrf-token"
 SESSION_COOKIE = "nla_session"
 UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
-OPEN_API = {"/api/auth/state", "/api/auth/login", "/api/health"}
+# Checked by a key of their own in the Authorization header instead of a session (api/widget.py).
+# BEARER_ONLY needs no CSRF token either: a page on another site can make the browser send cookies,
+# never this header - and these paths ignore cookies.
+BEARER_ONLY = {"/api/widget/lag"}
+OPEN_API = {"/api/auth/state", "/api/auth/login", "/api/health", "/api/widget/status"} | BEARER_ONLY
 ACCOUNT_KEY = "auth_account"
 USERNAME_RE = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
 MIN_PASSWORD = 10
@@ -204,7 +208,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
             return PlainTextResponse("Unknown host name. Open the web UI by the Pi's address, or add the name "
                                      "to server.allowed_hosts in config.yaml.", status_code=421)
         if path.startswith("/api/"):
-            if request.method in UNSAFE:
+            if request.method in UNSAFE and path not in BEARER_ONLY:
                 cookie = request.cookies.get(CSRF_COOKIE)
                 header = request.headers.get(CSRF_HEADER)
                 if not cookie or not header or not hmac.compare_digest(cookie, header):

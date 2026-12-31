@@ -1,5 +1,5 @@
 // Setup wizard and settings.
-import { api, clear, fmtBytes, fmtDateTime, fmtTime, h, minutesUntilHour, statusIcon, toast } from '../lib.js';
+import { api, clear, copyText, fmtBytes, fmtDateTime, fmtTime, h, minutesUntilHour, statusIcon, toast } from '../lib.js';
 import { segmented } from './common.js';
 
 function get(obj, path) { return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj); }
@@ -81,6 +81,103 @@ function section(title, sub, fieldsForm, extra) {
   });
   return h('div', { class: 'card stack' }, h('div', null, h('h3', null, title), sub ? h('p', { class: 'small muted', style: { margin: '4px 0 0' } }, sub) : null),
     fieldsForm.el, h('div', { class: 'row' }, save, extra || null));
+}
+
+// ---------------------------------------------------------------- phone & widget
+/** What the widget script reads from the clipboard: the address it should call and its key. */
+export function widgetSetup(url, key) { return `nla-widget:${JSON.stringify({ url, key })}`; }
+
+function phoneCard() {
+  const card = h('div', { class: 'card stack' }, h('div', null, h('h3', null, 'Phone & widget'),
+    h('p', { class: 'small muted', style: { margin: '4px 0 0' } },
+      'The web UI as an app on the home screen, and a widget for the iPhone (Scriptable app). Away from home over the FRITZ!Box VPN.')));
+  const tls = h('div', { class: 'stack-sm' });
+  api('api/widget/tls').then(t => {
+    if (!t.https) {
+      tls.append(h('p', { class: 'small' }, h('b', null, '1. No certificate needed: '), 'HTTPS is off, app and widget connect over plain http - fine inside your home network and the VPN.'));
+      return;
+    }
+    tls.append(h('p', { class: 'small' }, h('b', null, '1. Trust this Pi once. '),
+      'Open this page on the phone in Safari (not in the home-screen app), tap "Root certificate", then iPhone: Settings → Profile Downloaded → Install, and Settings → General → About → ',
+      'Certificate Trust Settings → switch it on. After that, no warning any more - in Safari, the home-screen app and the widget. It can vouch only for your home network.'),
+    h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } },
+      h('a', { class: 'btn', href: 'api/widget/root.crt', download: '' }, 'Root certificate'),
+      h('span', { class: 'small muted mono' }, t.fingerprint ? `SHA-256 ${t.fingerprint.slice(0, 23)}…` : 'made at the next start')));
+  }).catch(() => null);
+  const appHint = h('p', { class: 'small' }, h('b', null, '2. App on the home screen: '),
+    'Safari → Share → "Add to Home Screen". It opens full screen, like an app.');
+
+  const url = new URL('.', location.href).href.replace(/\/$/, '');
+  const row = (...els) => h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } }, ...els);
+  const copyBtn = (label, text, done, primary = false) => {
+    const b = h('button', { class: `btn${primary ? ' primary' : ''}`, type: 'button' }, label);
+    b.addEventListener('click', async () => toast(await copyText(text) ? done : 'Copying failed'));
+    return b;
+  };
+
+  const widget = keyBlock('widget', {
+    name: 'widget key', none: 'No widget key - nothing can read the widget status.',
+    replaces: 'a widget set up with it stops working',
+    made: key => [copyBtn('Copy setup', widgetSetup(url, key), 'Setup copied - now run the script in Scriptable', true)],
+  });
+  const btnScript = h('button', { class: 'btn', type: 'button' }, 'Copy widget script');
+  btnScript.addEventListener('click', async () => {
+    try {
+      const t = await (await fetch('widget/network-lag-widget.js', { cache: 'no-store' })).text();
+      toast(await copyText(t) ? 'Script copied - paste it into a new Scriptable script' : 'Copying failed');
+    } catch (e) { toast(e.message); }
+  });
+  const report = keyBlock('report', {
+    name: 'report key', none: 'No report key - no Shortcut can report lag.',
+    replaces: 'a Shortcut set up with it stops working',
+    made: key => [copyBtn('Copy address', `${url}/api/widget/lag`, 'Address copied'),
+      copyBtn('Copy header value', `Bearer ${key}`, 'Header value copied', true)],
+  });
+  card.append(tls, appHint,
+    h('p', { class: 'small' }, h('b', null, '3. Widget: '),
+      'install Scriptable from the App Store. Here: "Copy widget script", in Scriptable a new script, paste. ',
+      'Then "New widget key" → "Copy setup" and run the script once. Finally add a Scriptable widget to the home or lock screen and pick the script. ',
+      'The key opens only the status summary - nothing that changes anything.'),
+    row(btnScript, ...widget.buttons), widget.state, widget.out,
+    h('p', { class: 'small' }, h('b', null, '4. "I just had lag" by Siri or the Action button: '),
+      'here "New report key". In the Shortcuts app a new shortcut named e.g. "Lag" with the action "Get Contents of URL": ',
+      'the copied address, method POST, header "Authorization" with the copied header value. Then "Get Dictionary Value" for "text" ',
+      'and "Speak Text" (or "Show Notification"). Now "Hey Siri, Lag" reports the last 30 seconds and says what was found; ',
+      'the Action button (Settings → Action Button → Shortcut) or a home-screen icon do the same. This key can only report lag.'),
+    row(...report.buttons), report.state, report.out);
+  return card;
+}
+
+/** Make, show and revoke one kind of phone key. A new key is shown once, with what to copy. */
+function keyBlock(kind, { name, none, replaces, made }) {
+  const state = h('div', { class: 'small muted' });
+  const out = h('div', { class: 'stack-sm' });
+  const btnNew = h('button', { class: 'btn', type: 'button' }, `New ${name}`);
+  const btnRevoke = h('button', { class: 'btn', type: 'button' }, 'Revoke');
+  let exists = false;
+  const show = k => {
+    exists = k.exists;
+    const cap = name[0].toUpperCase() + name.slice(1);
+    state.textContent = k.exists
+      ? `${cap} made ${fmtDateTime(k.created)} · ${k.last_used ? `last used ${fmtDateTime(k.last_used)}` : 'not used yet'}`
+      : none;
+    btnRevoke.style.display = k.exists ? '' : 'none';
+  };
+  api(`api/widget/key?kind=${kind}`).then(show).catch(() => null);
+  btnNew.addEventListener('click', async () => {
+    if (exists && !confirm(`A new ${name} replaces the old one: ${replaces}. Continue?`)) return;
+    try {
+      const r = await api(`api/widget/key?kind=${kind}`, { method: 'POST', body: {} });
+      clear(out).append(h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } }, ...made(r.key),
+        h('span', { class: 'small' }, 'Shown only now; make a new one if you lose it.')));
+      show(await api(`api/widget/key?kind=${kind}`));
+    } catch (e) { toast(e.message); }
+  });
+  btnRevoke.addEventListener('click', async () => {
+    if (!confirm(`Revoke the ${name}? Everything set up with it stops at once.`)) return;
+    try { show(await api(`api/widget/key?kind=${kind}`, { method: 'DELETE' })); clear(out); toast(`The ${name} is revoked`); } catch (e) { toast(e.message); }
+  });
+  return { buttons: [btnNew, btnRevoke], state, out };
 }
 
 // ---------------------------------------------------------------- database
@@ -538,6 +635,7 @@ export async function mount(main, { refreshStatus, store }) {
     nf, h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, nTest, wPreview, wSend));
   notif.append(snooze, nOut, wOut, h('details', null, h('summary', { class: 'small', style: { cursor: 'pointer' } }, 'Last messages'), nLog));
   main.append(h('div', { style: { height: '16px' } }), notif);
+  main.append(h('div', { style: { height: '16px' } }), phoneCard());
 
   const thr = form(cfg, [
     { path: 'thresholds.ping_warning', label: 'Ping warning (ms)', type: 'number' },

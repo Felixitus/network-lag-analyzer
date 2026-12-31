@@ -167,16 +167,35 @@ server:
   https: true
 ```
 
-Then `sudo systemctl restart network-lag-analyzer`. On the first start the Pi makes a
-self-signed certificate (`/var/lib/network-lag-analyzer/tls/`, valid for 10 years) and logs
-its SHA-256 fingerprint:
+Then `sudo systemctl restart network-lag-analyzer`. On the first start the Pi makes a root
+certificate of its own (`/var/lib/network-lag-analyzer/tls/ca.pem`, valid for 10 years) and signs
+the server certificate with it (800 days - iOS accepts at most 825). It logs the root's SHA-256
+fingerprint:
 
 ```bash
 journalctl -u network-lag-analyzer | grep fingerprint -i
 ```
 
-The browser warns once, because no public authority signed it; compare the fingerprint in
-the certificate details with the log and accept it. From then on the UI is
-`https://PI-IP-ADDRESS:8088` (plain `http://` no longer answers on that port), the session
-cookie is `Secure`, and copying the update command works directly. Delete both files in
-`tls/` to get a new certificate, e.g. after the Pi got a new name or address.
+**Trust the root once per device**, and the warning is gone for good - also after the server
+certificate is renewed (at the start, 30 days before it runs out, or when the Pi's address changes):
+Setup → Phone & widget → "Root certificate".
+
+* **iPhone / iPad:** in Safari (not the home-screen app, it cannot hand a profile to Settings)
+  open the file → Settings → "Profile Downloaded" → Install; then Settings →
+  General → About → Certificate Trust Settings → switch the root on. The widget needs this.
+* **Windows:** open the file → Install Certificate → "Local Machine" or "Current User" →
+  "Trusted Root Certification Authorities".
+* **Android:** Settings → Security → Encryption & credentials → Install a certificate → CA certificate.
+
+The root may only vouch for the home network: private addresses, the network the Pi was in when
+it was made, its host name, `.local` and localhost (name constraints, checked by iOS, Android,
+Windows and the browsers). Even if its key left the Pi, it could not fake any web site outside
+your LAN. If the Pi moves to another public network or gets a new host name, the certificate leaves
+that name out (logged) - delete `tls/` for a new root then.
+
+Without installing it the browser warns at every new start; compare the fingerprint with the log
+and accept it. From then on the UI is `https://PI-IP-ADDRESS:8088` (plain `http://` no longer
+answers on that port), the session cookie is `Secure`, and copying the update command works
+directly. Up to version 1.9 the Pi made a single self-signed certificate; it is replaced at the
+first start, so the browser asks once more. Delete the whole `tls/` directory to start over with
+a new root (every device then has to trust the new one).

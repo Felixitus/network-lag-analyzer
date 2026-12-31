@@ -6,6 +6,21 @@ versions follow [SemVer](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **An app on the phone's home screen.** "Add to Home Screen" (iPhone: Safari's share menu,
+  Android: Chrome's menu) gives the web UI its own icon and opens it full screen, with a back
+  button in the top bar and room for the notch. Nothing is stored for offline use: what it
+  shows is always measured now.
+- **Widget for the iPhone** (Scriptable app): verdict, ping, the five lights and the last incident
+  on the home and lock screen, also away from home over the VPN. It uses a key of its own that
+  opens only this summary; Setup → Phone & widget makes, shows and revokes it.
+- **"I just had lag" by Siri or the Action button**: an iPhone Shortcut reports the moment with a
+  key that can only do this, and Siri says what the analysis found.
+- **A root certificate of the Pi's own for HTTPS.** Trust it once on the phone or PC and the
+  warning is gone, also after the server certificate is renewed; downloadable in Setup. The server
+  certificate meets Apple's rules (800 days, server authentication) and is renewed at the start
+  before it runs out or when the Pi's address changes.
+- **Keyboard shortcuts.** `L` reports "I just had lag" from any page, `g` and a letter opens a
+  page (`g o` overview, `g l` live, `g i` incidents, ...), `?` lists them all.
 - **Pause notifications** for 1 h, 3 h or until 7:00 in Setup → Notifications - for an evening of
   known work on the network. The alarms keep running, held messages are listed, and what is still
   on is sent when the pause ends.

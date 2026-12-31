@@ -12,7 +12,7 @@ Language: **English** - UI, comments, commit messages, log messages, tests, docs
 ## Commands
 
 ```bash
-python3 -m pytest tests -q                    # all tests (currently 586, must be green)
+python3 -m pytest tests -q                    # all tests (currently 597, must be green)
 node --test tests/frontend/*.test.mjs         # web UI helpers (needs frontend/package.json, see CI)
 NLA_DEV_MODE=1 NLA_DATA_DIR=/tmp/nla NLA_CONFIG=/nonexistent.yaml \
   NLA_PORT=8088 python3 -m backend.main       # dev mode with simulated data
@@ -105,11 +105,13 @@ backend/
                           paths.py: path measurements)
     security.py           mandatory login, server-side sessions, CSRF, headers
     auth.py               login/logout/password change, /api/health
+    widget.py             the phone: widget status and lag report, each behind a key of its own; the root certificate
   account.py              CLI: create the login account on the Pi (never via the web UI)
-  util/tls_cert.py        the self-signed certificate of the optional HTTPS, made once on the Pi
+  util/tls_cert.py        HTTPS: the Pi's own root and the server certificate it signs (iOS rules), renewed at start
   util/secretbox.py       passwords from the web UI stored encrypted; the key (secret.key) never goes into a backup
   util/tabular.py         CSV + XLSX writer without dependencies, formula-injection safe
-frontend/                 vanilla ES modules, uPlot vendored, no build step (pages/dns.js: DNS usage,
+frontend/                 vanilla ES modules (widget/: the Scriptable script for the iPhone; shortcuts.js: keyboard shortcuts; manifest.webmanifest + icons/:
+                          home-screen app, icons rendered from the favicon's drawing), uPlot vendored, no build step (pages/dns.js: DNS usage,
                           dns_domain.js domain details, overview.js start page, line.js, pi.js,
                           presence.js on the devices page)
 ```

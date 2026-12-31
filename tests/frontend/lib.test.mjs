@@ -227,6 +227,35 @@ test('the overview verdict says since when all is fine and what the last inciden
   assert.deepEqual(verdictText({ kind: 'problem', text: 'Router: No answer', detail: 'd' }, 0), { title: 'Router: No answer', sub: 'd' });
 });
 
+test('shortcuts: "g" then a letter opens a page, typing into a field is left alone', async () => {
+  const { resolveKey, PAGES } = await import('../../frontend/js/shortcuts.js');
+  const key = (k, extra = {}) => ({ key: k, target: { tagName: 'BODY' }, ...extra });
+  let r = resolveKey(key('g'), { g: 0 }, 1000);
+  assert.equal(r.action, null);
+  assert.equal(r.state.g, 1000);
+  r = resolveKey(key('i'), r.state, 1500);
+  assert.deepEqual([r.action, r.arg], ['go', '#/incidents']);
+  // too late: the second key is an ordinary key again
+  r = resolveKey(key('i'), { g: 1000 }, 3000);
+  assert.equal(r.action, null);
+  // "g g" is the gaming page, not a new "g"
+  assert.equal(resolveKey(key('g'), { g: 1000 }, 1200).arg, '#/gaming');
+  assert.equal(resolveKey(key('L'), { g: 0 }, 0).action, 'lag');
+  assert.equal(resolveKey(key('l'), { g: 0 }, 0).action, null);          // only capital L reports lag
+  assert.equal(resolveKey(key('?'), { g: 0 }, 0).action, 'help');
+  assert.equal(resolveKey(key('L', { target: { tagName: 'INPUT' } }), { g: 0 }, 0).action, null);
+  assert.equal(resolveKey(key('L', { target: { tagName: 'DIV', isContentEditable: true } }), { g: 0 }, 0).action, null);
+  assert.equal(resolveKey(key('L', { ctrlKey: true }), { g: 0 }, 0).action, null);
+  assert.equal(new Set(PAGES.map(p => p[0])).size, PAGES.length);         // every letter once
+});
+
+test('the widget setup carries the address and the key the script reads from the clipboard', async () => {
+  const { widgetSetup } = await import('../../frontend/js/pages/settings.js');
+  const t = widgetSetup('https://192.0.2.55:8088', 'nlaw_abc');
+  assert.ok(t.startsWith('nla-widget:'));
+  assert.deepEqual(JSON.parse(t.slice('nla-widget:'.length)), { url: 'https://192.0.2.55:8088', key: 'nlaw_abc' });
+});
+
 test('a pause "until 7:00" ends today if 7:00 is still ahead, otherwise tomorrow', () => {
   assert.equal(lib.minutesUntilHour(7, new Date(2026, 11, 31, 6, 30)), 30);
   assert.equal(lib.minutesUntilHour(7, new Date(2026, 11, 31, 23, 0)), 480);
