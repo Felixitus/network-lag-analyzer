@@ -133,6 +133,18 @@ Environment variables: `NLA_CONFIG`, `NLA_DATA_DIR`, `NLA_PORT`, `NLA_DEV_MODE`,
 Port 587 with STARTTLS is the default. For providers that only offer port 465, switch on
 "TLS from the start (port 465)" in Setup → Notifications and set the port to 465.
 
+### When the Pi itself is the problem
+
+A message the Pi cannot send - because its own network is down - is kept for a day and sent
+once the network is back, marked "Sent late - from 23:01". Three alarms are about the Pi:
+
+* **The Pi's own network connection loses packets** - the router and the LAN reference lose
+  packets at the same time for two minutes. It needs a LAN reference (set in Setup) and
+  often comes a while before the Pi drops off completely.
+* **Internet down** says "the Pi itself is cut off" when the router does not answer either.
+* **The Pi restarted without shutting down** (or "The service stopped unexpectedly") on the next
+  start after a power cut, a hang or a crash, with the last measurement before it.
+
 ### HTTPS (optional)
 
 ```yaml

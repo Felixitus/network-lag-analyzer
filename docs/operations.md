@@ -207,7 +207,27 @@ The current level is shown as a banner in the UI.
 | The UI shows old behavior after an update | Since 1.0.4 frontend files are no longer cached; reload once with Ctrl+F5 |
 | Many PING_SPIKE events without noticeable lag | Raise the thresholds in Setup; ICMP rate limiting of individual targets → choose other targets |
 | The Pi itself measures over Wi-Fi | Use a LAN cable, otherwise you measure your own Wi-Fi link as well |
+| The Pi loses its own network for minutes, then drops off entirely (no ping, no SSH, no DNS) while the devices next to it answer | Seen on a Pi 4 behind a mesh access point: Energy Efficient Ethernet (EEE) on `eth0`. Losses to *every* LAN target at once point to the Pi's own cable link; `ethtool --show-eee eth0` says `enabled - active`. Test with `sudo ethtool --set-eee eth0 eee off` (until the next boot); to keep it, put a NetworkManager dispatcher script in `/etc/NetworkManager/dispatcher.d/` that runs the same command when `eth0` comes up, see below. Otherwise try another cable or switch port |
 | Timestamps shifted | Check NTP on the Pi and the FRITZ!Box (`timedatectl`). The capture process compensates offsets automatically |
+
+### Energy Efficient Ethernet off for good
+
+The dispatcher runs this on every connection event; it must be owned by root and executable
+(`sudo install -m 0755 90-eth0-no-eee /etc/NetworkManager/dispatcher.d/`):
+
+```sh
+#!/bin/sh
+# /etc/NetworkManager/dispatcher.d/90-eth0-no-eee
+[ "$1" = "eth0" ] || exit 0
+case "$2" in
+  up|pre-up|dhcp4-change|reapply) /usr/sbin/ethtool --set-eee eth0 eee off 2>/dev/null || true ;;
+esac
+exit 0
+```
+
+Check it with `sudo nmcli device reapply eth0` and `sudo ethtool --show-eee eth0` (`EEE status: disabled`).
+The Pi page shows whether it helped: receive errors and carrier changes of `eth0`, and the losses
+to the LAN targets.
 
 ---
 

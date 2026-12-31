@@ -181,6 +181,8 @@ class NotifyCfg(BaseModel):
     pihole_down: bool = True
     new_device: bool = True
     pi_health: bool = True
+    # losses on the Pi's own cable link: router and LAN reference both lossy for 2 minutes
+    pi_link: bool = True
     line: bool = True
     # A summary of the past week: outages, worst hours, new devices, DNS signs
     weekly_report: bool = True

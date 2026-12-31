@@ -201,3 +201,38 @@ def test_port_465_speaks_tls_from_the_first_byte_and_skips_starttls(monkeypatch)
     calls.clear()
     nt.send_mail(cfg(smtp_host="smtp.example", smtp_port=587, mail_to="me@example.org"), "t", "b", "default")
     assert calls == [("SMTP", "smtp.example", 587, False), "starttls", "sent"]
+
+
+def test_messages_no_channel_took_are_kept_and_sent_late_in_order():
+    from types import SimpleNamespace
+
+    from backend.analysis.alerts import Message, Outbox, delivered
+    from backend.core import Core
+    assert delivered({}) and delivered({"ntfy": "timeout", "email": None}) and not delivered({"ntfy": "timeout"})
+    sent, online = [], {"up": False}
+
+    async def send(m):
+        sent.append(m)
+        return {"ntfy": None if online["up"] else "ConnectTimeout"}
+    fake = SimpleNamespace(outbox=Outbox(), _send=send)
+    t0 = 1_798_000_000
+    alert = Message("pi_link", "The Pi's own network connection loses packets", "x")
+    down = Message("internet_down", "Internet down", "y")
+    asyncio.run(Core._deliver(fake, t0, [alert, down]))
+    assert len(sent) == 1                                  # the first failure stops the round
+    asyncio.run(Core._deliver(fake, t0 + 30, [Message("internet_down", "Resolved: Internet down", "z", kind="resolved")]))
+    assert len(sent) == 2 and len(fake.outbox.items) == 3
+    online["up"] = True
+    sent.clear()
+    asyncio.run(Core._deliver(fake, t0 + 600, []))
+    assert [m.title for m in sent] == [alert.title, down.title, "Resolved: Internet down"]
+    assert all(m.body.startswith("Sent late - from ") for m in sent) and not fake.outbox.items
+
+
+def test_the_outbox_drops_repeats_and_messages_older_than_a_day():
+    from backend.analysis.alerts import Message, Outbox
+    box = Outbox()
+    box.keep(0, Message("a", "Still: x", "", kind="repeat"))
+    box.keep(0, Message("a", "x", ""))
+    box.keep(90_000, Message("b", "y", ""))
+    assert [m.title for _, m in box.take(90_000)] == ["y"]
